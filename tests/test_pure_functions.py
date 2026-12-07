@@ -13,7 +13,7 @@ from pyMacroIO.config import build_subsistence_shares_vector
 from pyMacroIO.constants import NUMERIC_LARGE
 
 
-# Small A matrix for multiple tests, derived from conftest Z0/x0 with x0=[60,40,40].
+# Small A matrix from conftest Z0/x0 with x0=[60,40,40]
 _A3 = np.array(
     [
         [0.0,     0.5,   0.125],
@@ -23,7 +23,6 @@ _A3 = np.array(
     dtype=np.float64,
 )
 
-# Gross output vector matching _A3 (conftest Z0/x0).
 _X3 = np.array([60.0, 40.0, 40.0], dtype=np.float64)
 
 # Backward-linkage chain; sector 0 backward linkage exceeds 1.5× the mean.
@@ -65,7 +64,6 @@ _LINKAGE_CASES = [
     ("linkage", _A4_BACK_CHAIN, np.ones(4)),
 ]
 
-# A helper A matrix for orders_O tests.
 _A_ORDERS = np.array(
     [[0.0, 0.2, 0.1],
      [0.3, 0.0, 0.2],
@@ -136,7 +134,6 @@ class TestEstimateEssentialInputs:
             dtype=np.int64,
         )
         npt.assert_array_equal(result, expected_top1)
-        # Non-selected entries must be zero.
         assert result.sum() == _A3.shape[1]
 
     def test_combined_linkage_produces_non_trivial_result_for_heterogeneous_a(self):
@@ -346,7 +343,6 @@ class TestOrdersO:
         assert np.all(np.isfinite(result))
         # Column 0: d[0] mapped to 0; restock_gap = 0 at steady state -> zero orders.
         npt.assert_allclose(result[:, 0], np.zeros(A.shape[0]), atol=1e-12)
-        # Columns 1 and 2: unaffected by the NaN replacement.
         d_clean = d.copy()
         d_clean[0] = 0.0
         expected = A * d_clean[np.newaxis, :]
@@ -379,7 +375,6 @@ class TestOrdersO:
         assert np.all(np.isfinite(result))
         expected_col1 = A[:, 1] * NUMERIC_LARGE
         npt.assert_allclose(result[:, 1], expected_col1, rtol=1e-12)
-        # Columns 0 and 2 are not affected by the replacement.
         expected_normal = A * d[np.newaxis, :]
         npt.assert_allclose(result[:, 0], expected_normal[:, 0], rtol=1e-12)
         npt.assert_allclose(result[:, 2], expected_normal[:, 2], rtol=1e-12)

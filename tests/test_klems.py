@@ -1,7 +1,4 @@
-"""Tests for the KLEMS production function branch of InputOutputModel.
-
-The fixture is a 3-sector economy of electricity (energy), steel (materials), and services (ND).
-"""
+"""Tests for the KLEMS production function branch of InputOutputModel."""
 
 from __future__ import annotations
 
@@ -48,7 +45,7 @@ class TestCesOutputConstraint:
     """Tests for the _ces_output_constraint helper method."""
 
     def test_cobb_douglas_limit(self, klems_model: InputOutputModel) -> None:
-        """Verifies that sigma=1 recovers the Cobb-Douglas geometric-mean formula."""
+        """Sigma=1 recovers the Cobb-Douglas geometric-mean formula."""
         result = klems_model._ces_output_constraint(
             np.array([4.0, 9.0]),
             np.array([0.5, 0.5]),
@@ -76,7 +73,7 @@ class TestCesOutputConstraint:
         assert result < 2.5   # must not be close to the Cobb-Douglas value of 4
 
     def test_single_input_trivial(self, klems_model: InputOutputModel) -> None:
-        """Checks that a single-input CES with unit weight returns the input itself."""
+        """A single-input CES with unit weight returns the input itself."""
         result = klems_model._ces_output_constraint(
             np.array([5.0]),
             np.array([1.0]),
@@ -85,7 +82,7 @@ class TestCesOutputConstraint:
         assert np.isclose(result, 5.0, rtol=1e-10)
 
     def test_no_valid_inputs_returns_inf(self, klems_model: InputOutputModel) -> None:
-        """Asserts that the guard on valid inputs returns inf when no weight is positive."""
+        """The guard on valid inputs returns inf when no weight is positive."""
         result = klems_model._ces_output_constraint(
             np.array([0.0]),
             np.array([0.0]),
@@ -99,7 +96,7 @@ class TestKlemsInitialisation:
     """Tests for the sector masks and weights set by _init_klems_weights."""
 
     def test_model_constructs_with_klems_masks(self, klems_model: InputOutputModel) -> None:
-        """Checks that the model constructs without error and populates klems_masks."""
+        """The model constructs without error and populates klems_masks."""
         assert klems_model.klems_masks is not None
         assert klems_model.klems_masks["energy"][0]
         assert not klems_model.klems_masks["materials"][0]
@@ -114,13 +111,13 @@ class TestKlemsInitialisation:
         assert klems_model.klems_masks["other"][2]
 
     def test_energy_input_presence_flags(self, klems_model: InputOutputModel) -> None:
-        """Checks that _klems_has_e reflects which sectors receive electricity as an input."""
+        """_klems_has_e reflects which sectors receive electricity as an input."""
         assert not klems_model._klems_has_e[0]
         assert klems_model._klems_has_e[1]
         assert klems_model._klems_has_e[2]
 
     def test_material_input_presence_flags(self, klems_model: InputOutputModel) -> None:
-        """Checks that _klems_has_m reflects which sectors receive steel as an input."""
+        """_klems_has_m reflects which sectors receive steel as an input."""
         assert klems_model._klems_has_m[0]
         assert not klems_model._klems_has_m[1]
         assert klems_model._klems_has_m[2]
@@ -149,7 +146,7 @@ class TestKlemsProducingX:
         np.testing.assert_allclose(result["output"], m.x0, rtol=1e-6)
 
     def test_return_dict_has_required_keys(self, klems_model: InputOutputModel) -> None:
-        """Asserts that producing_x returns a dict with the three expected keys."""
+        """Producing_x returns a dict with the three expected keys."""
         m = klems_model
         S = _base_inventories_klems(m)
         l_ = _base_l_array(m)
@@ -159,7 +156,7 @@ class TestKlemsProducingX:
         assert "import_supplement_matrix" in result
 
     def test_output_is_non_negative(self, klems_model: InputOutputModel) -> None:
-        """Checks that KLEMS output is non-negative at base-year conditions."""
+        """KLEMS output is non-negative at base-year conditions."""
         m = klems_model
         S = _base_inventories_klems(m)
         l_ = _base_l_array(m)
@@ -211,7 +208,7 @@ class TestKlemsProducingX:
         assert with_flex["import_supplement_matrix"][0, 1] > 0
 
     def test_output_constraints_shape(self, klems_model: InputOutputModel) -> None:
-        """Asserts that output.constraints has shape (N, 4)."""
+        """Output.constraints has shape (N, 4)."""
         m = klems_model
         S = _base_inventories_klems(m)
         l_ = _base_l_array(m)
@@ -224,12 +221,12 @@ class TestKlemsSkillTiers:
     """Tests for the klems_w_skill attribute."""
 
     def test_klems_w_skill_shape(self, klems_model: InputOutputModel) -> None:
-        """Checks that klems_w_skill has shape (3, N)."""
+        """Klems_w_skill has shape (3, N)."""
         m = klems_model
         assert m.klems_w_skill.shape == (3, m.N)
 
     def test_klems_w_skill_column_sums_to_one(self, klems_model: InputOutputModel) -> None:
-        """Verifies that each column of klems_w_skill sums to one."""
+        """Each column of klems_w_skill sums to one."""
         np.testing.assert_allclose(
             klems_model.klems_w_skill.sum(axis=0),
             np.ones(klems_model.N),
@@ -237,7 +234,7 @@ class TestKlemsSkillTiers:
         )
 
     def test_klems_w_skill_matches_l0_by_skill_ratio(self, klems_model: InputOutputModel) -> None:
-        """Asserts that klems_w_skill equals l0_by_skill divided by l0 element-wise."""
+        """Klems_w_skill equals l0_by_skill divided by l0 element-wise."""
         m = klems_model
         expected = m.l0_by_skill / np.where(m.l0 > 0, m.l0, 1.0)[np.newaxis, :]
         np.testing.assert_allclose(m.klems_w_skill, expected, rtol=1e-10)

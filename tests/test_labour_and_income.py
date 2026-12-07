@@ -1,7 +1,4 @@
-"""Tests for the benefits, wage_curve, wage_floor_ratio, and hiringfiring parameters.
-
-Fixtures shared across the suite are defined in conftest.py.
-"""
+"""Tests for the benefits, wage_curve, wage_floor_ratio, and hiringfiring parameters."""
 
 from __future__ import annotations
 

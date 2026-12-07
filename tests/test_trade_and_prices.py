@@ -88,7 +88,6 @@ class TestExportPullVector:
         assert supplement_total > 0.0, (
             "Positive export_pull on sector A should generate a non-zero supplement during the slack window."
         )
-        # The zero-pull model should have no supplement.
         np.testing.assert_allclose(
             res_base["export_pull_supplement"], 0.0, atol=1e-12,
         )
@@ -136,7 +135,7 @@ class TestRowSupplyCapVector:
         )
 
     def test_row_supply_cap_large_does_not_bind(self, row_data_dict: dict) -> None:
-        """Checks that a cap of 1.0 allows the full import supplement to be credited to RoW."""
+        """A cap of 1.0 allows the full import supplement to be credited to RoW."""
         m_tight   = _row_model(row_data_dict, row_supply_cap=1e-9, import_flexibility=0.8)
         m_generous = _row_model(row_data_dict, row_supply_cap=1.0,  import_flexibility=0.8)
 
@@ -179,17 +178,17 @@ class TestNegativeCostShocks:
     """Tests for negative cost shocks and the asymmetric price pass-through via L_price_neg."""
 
     def test_L_price_neg_constructed_when_price_passthrough_enabled(self, minimal_data_dict: dict) -> None:
-        """Asserts that L_price_neg is not None when price_passthrough_enabled is True."""
+        """L_price_neg is not None when price_passthrough_enabled is True."""
         m = _price_model(minimal_data_dict, price_passthrough_enabled=True)
         assert m.L_price_neg is not None
 
     def test_L_price_neg_none_when_price_passthrough_disabled(self, minimal_data_dict: dict) -> None:
-        """Checks that L_price_neg is None when price pass-through is disabled."""
+        """L_price_neg is None when price pass-through is disabled."""
         m = _price_model(minimal_data_dict, price_passthrough_enabled=False)
         assert m.L_price_neg is None
 
     def test_negative_cost_shock_lowers_price_index(self, minimal_data_dict: dict) -> None:
-        """Checks that a negative cost shock reduces at least one sector price index below 1.0."""
+        """A negative cost shock reduces at least one sector price index below 1.0."""
         m_neg = _price_model(
             minimal_data_dict,
             price_passthrough_enabled=True,
@@ -248,6 +247,5 @@ class TestNegativeCostShocks:
         assert p_neg_A < 1.0, (
             "Negative cost shock should lower sector A price index below 1.0 at t=4."
         )
-        # Both deviations from 1.0 are strictly positive.
         assert (p_pos_A - 1.0) > 0.0
         assert (1.0 - p_neg_A) > 0.0

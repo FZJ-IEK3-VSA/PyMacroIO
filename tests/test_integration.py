@@ -1,7 +1,4 @@
-"""Integration tests for the run_model simulation loop of InputOutputModel.
-
-Verifies the five equation-block methods compose and base-year calibration is a steady state.
-"""
+"""Integration tests for the run_model simulation loop of InputOutputModel."""
 
 from __future__ import annotations
 
@@ -14,7 +11,7 @@ from pyMacroIO.config import ModelConfig
 
 # Steady-state tests
 class TestRunModelSteadyState:
-    """Verifies that the unshocked model reproduces base-year values at every period."""
+    """The unshocked model reproduces base-year values at every period."""
 
     @pytest.fixture(scope="class")
     def result(self, minimal_model: InputOutputModel) -> dict:
@@ -24,7 +21,7 @@ class TestRunModelSteadyState:
     def test_output_reproduces_base_year(
         self, minimal_model: InputOutputModel, result: dict
     ) -> None:
-        """Verifies that gross output equals x0 at every period after the initial one."""
+        """Gross output equals x0 at every period after the initial one."""
         x = result["gross_output"]  # (3, 11)
         for t in range(1, minimal_model.TT):
             np.testing.assert_allclose(
@@ -44,7 +41,7 @@ class TestRunModelSteadyState:
     def test_labour_unchanged_from_base_year(
         self, minimal_model: InputOutputModel, result: dict
     ) -> None:
-        """Verifies that labour compensation equals l0 at every period after the initial one."""
+        """Labour compensation equals l0 at every period after the initial one."""
         l = result["labour_compensation"]
         for t in range(1, minimal_model.TT):
             np.testing.assert_allclose(
@@ -70,19 +67,19 @@ class TestRunModelSteadyState:
     def test_gdp_strictly_positive(
         self, minimal_model: InputOutputModel, result: dict
     ) -> None:
-        """Verifies that GDP is strictly positive at all periods."""
+        """GDP is strictly positive at all periods."""
         assert np.all(result["gdp"] > 0)
 
     def test_output_non_negative(
         self, minimal_model: InputOutputModel, result: dict
     ) -> None:
-        """Verifies that gross output is non-negative at all periods."""
+        """Gross output is non-negative at all periods."""
         assert np.all(result["gross_output"] >= 0)
 
 
 # Shock propagation tests
 class TestRunModelShockPropagation:
-    """Verifies output constraint shocks cut output and GDP, with a fresh model per test."""
+    """Output constraint shocks cut output and GDP, with a fresh model per test."""
 
     @pytest.fixture()
     def fresh_model(self, minimal_data_dict: dict) -> InputOutputModel:
@@ -100,23 +97,19 @@ class TestRunModelShockPropagation:
     ) -> None:
         """A 50 per cent cap on sector A at t=5 cuts output and GDP, leaving t=4 unaffected."""
         m = fresh_model
-        # sector label "A" maps to index 0 in the 3-sector minimal economy.
         m.apply_output_constraint_shock(
             sector_label="A", time_period=5, reduction_pct=0.5
         )
         result = m.run_model()
 
-        # Sector A output falls at t=5.
         assert result["gross_output"][0, 5] < m.x0[0], (
             "Sector A output should be below base-year level at the shocked period."
         )
 
-        # Aggregate GDP falls at t=5.
         assert result["gdp"][5] < result["gdp"][0], (
             "GDP should be lower at the shocked period than at the base period."
         )
 
-        # Period before the shock is unaffected.
         np.testing.assert_allclose(
             result["gross_output"][0, 4],
             m.x0[0],
@@ -127,7 +120,7 @@ class TestRunModelShockPropagation:
 
 # Full-matrix storage tests
 class TestRunModelStoreFull:
-    """Verifies that store_full_matrices=True adds the expected (N, N, TT) arrays to the result."""
+    """Store_full_matrices=True adds the expected (N, N, TT) arrays to the result."""
 
     @pytest.fixture(scope="class")
     def result(self, minimal_model: InputOutputModel) -> dict:
@@ -137,7 +130,7 @@ class TestRunModelStoreFull:
     def test_inventories_present_with_correct_shape(
         self, minimal_model: InputOutputModel, result: dict
     ) -> None:
-        """Verifies that the inventories array is in the result and has shape (N, N, TT)."""
+        """The inventories array is in the result and has shape (N, N, TT)."""
         assert "inventories" in result
         assert result["inventories"].shape == (minimal_model.N, minimal_model.N, minimal_model.TT)
 
@@ -153,12 +146,12 @@ class TestRunModelStoreFull:
     def test_orders_present_with_correct_shape(
         self, minimal_model: InputOutputModel, result: dict
     ) -> None:
-        """Verifies that the orders array is in the result and has shape (N, N, TT)."""
+        """The orders array is in the result and has shape (N, N, TT)."""
         assert "orders" in result
         assert result["orders"].shape == (minimal_model.N, minimal_model.N, minimal_model.TT)
 
     def test_full_matrices_non_negative(self, result: dict) -> None:
-        """Verifies that inventories, intermediate_deliveries, and orders are all non-negative."""
+        """Inventories, intermediate_deliveries, and orders are all non-negative."""
         assert np.all(result["inventories"] >= 0)
         assert np.all(result["intermediate_deliveries"] >= 0)
         assert np.all(result["orders"] >= 0)
@@ -180,7 +173,7 @@ def _make_les_model(data_dict: dict, subsistence_shares, n_periods: int = 20) ->
 
 
 class TestSubsistenceInFullRun:
-    """Verifies that the LES subsistence floor operates correctly in a full run_model simulation."""
+    """The LES subsistence floor operates correctly in a full run_model simulation."""
 
     def test_les_model_reproduces_base_year_without_shocks(self, minimal_data_dict: dict) -> None:
         """LES introduces no drift from the base-year calibration without shocks."""
@@ -213,7 +206,7 @@ class TestSubsistenceInFullRun:
         )
 
     def test_les_all_periods_consumption_positive(self, minimal_data_dict: dict) -> None:
-        """Verifies that the subsistence floor prevents consumption from collapsing to zero."""
+        """The subsistence floor prevents consumption from collapsing to zero."""
         model = _make_les_model(minimal_data_dict, subsistence_shares=0.5)
         for t in range(2, 10):
             model.apply_output_constraint_shock("A", t, 0.7)
@@ -242,7 +235,7 @@ def _make_flex_model(data_dict: dict, import_flexibility, n_periods: int = 20) -
 
 
 class TestImportFlexibility:
-    """Verifies that the import flexibility mechanism supplements inventories during shortfalls."""
+    """The import flexibility mechanism supplements inventories during shortfalls."""
 
     def test_import_supplement_activated_by_output_constraint(self, minimal_data_dict: dict) -> None:
         """Import supplements activate at t=6 once inventory becomes the binding constraint."""
@@ -270,17 +263,17 @@ class TestImportFlexibility:
         assert result["import_supplement_by_input"].sum() < 1e-10
 
 
-# LES sector-specific subsistence helper and tests
+# LES subsistence tests
 def _make_les_sector_model(data_dict: dict, subsistence_shares, n_periods: int = 15) -> "InputOutputModel":
     """Return a 3-sector InputOutputModel via _make_les_model with the given subsistence_shares."""
     return _make_les_model(data_dict=data_dict, subsistence_shares=subsistence_shares, n_periods=n_periods)
 
 
 class TestLESSectorSpecificVector:
-    """Verifies that sector-specific subsistence shares are stored and applied correctly."""
+    """Sector-specific subsistence shares are stored and applied correctly."""
 
     def test_sector_specific_subsistence_shares_stored_correctly(self, minimal_data_dict: dict) -> None:
-        """Checks that gamma_r[0] holds the subsistence levels implied by the shares."""
+        """Gamma_r[0] holds the subsistence levels implied by the shares."""
         shares = [0.3, 0.1, 0.2]
         m = _make_les_sector_model(minimal_data_dict, subsistence_shares=shares)
         assert m.gamma_r[0].shape == (3,), (

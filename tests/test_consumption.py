@@ -1,7 +1,4 @@
-"""Tests for household consumption demand methods in the pyMacroIO model.
-
-Covers findemand_cd closures (frozen, return-to-base, scarred), LES, the floor clamp, and capacity.
-"""
+"""Tests for household consumption demand methods in the pyMacroIO model."""
 
 import numpy as np
 import numpy.testing as npt

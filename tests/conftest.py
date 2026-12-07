@@ -358,3 +358,54 @@ def _make_row_data_dict() -> dict:
 def row_data_dict():
     """Return the 4-sector, 2-region IO data dictionary with an explicit RoW region."""
     return _make_row_data_dict()
+
+
+def _make_wide_data_dict() -> dict:
+    """Return a two-region, twelve-sector dictionary with a zero-demand row and a negative cell."""
+    N, R = 12, 2
+    i, j = np.meshgrid(np.arange(N), np.arange(N), indexing="ij")
+    A = 0.012 * ((3 * i + 5 * j) % 7)
+    np.fill_diagonal(A, 0.0)
+    k = np.arange(N)[:, None]; q = np.arange(R)[None, :]
+    home = (k // 6 == q)
+    cons  = (20.0 + 3.0 * ((k + 2 * q) % 5)) * np.where(home, 1.0, 0.25)
+    gov   = (6.0 + ((2 * k + q) % 4)) * np.where(home, 1.0, 0.0)
+    inv   = (5.0 + ((k + q) % 3)) * np.where(home, 1.0, 0.2)
+    invnt = np.where(home, 1.0 + (k % 2), 0.0).astype(float)
+    exp   = (4.0 + (k % 3)) * np.where(home, 0.0, 1.0)
+    for M in (cons, gov, inv, invnt, exp):
+        M[4, :] = 0.0                      # sector 4 sells intermediates only
+    invnt[7, 1] = -2.0                     # negative inventory cell
+    f = (cons + gov + inv + invnt + exp).sum(axis=1)
+    x0 = np.linalg.solve(np.eye(N) - A, f)
+    Z0 = A * x0[None, :]
+    va = x0 - Z0.sum(axis=0)
+    imp0, l0, cap0, tax0 = 0.10 * va, 0.45 * va, 0.10 * va, 0.05 * va
+    profits0 = va - imp0 - l0 - cap0 - tax0
+
+    return {
+        "sector_labels":        [f"R{n // 6}:s{n % 6}" for n in range(N)],
+        "Z0":                   Z0,
+        "l0":                   l0,
+        "cap0":                 cap0,
+        "tax0":                 tax0,
+        "imp0":                 imp0,
+        "profits0":             profits0,
+        "cons_vec":             cons,
+        "gov_vec":              gov,
+        "inv_vec":              inv,
+        "invnt_vec":            invnt,
+        "exp_vec":              exp,
+        "consumer_taxes_total": 0.0,
+        "fd_imports_totals":    {
+            "cons": 0.0, "gov": 0.0, "inv": 0.0, "invnt": 0.0, "exp": 0.0
+        },
+        "region_map":           np.array([0] * 6 + [1] * 6, dtype=np.int32),
+        "region_labels":        ["R0", "R1"],
+    }
+
+
+@pytest.fixture(scope="module")
+def wide_data():
+    """Return the two-region twelve-sector IO data dictionary used by the calibration tests."""
+    return _make_wide_data_dict()

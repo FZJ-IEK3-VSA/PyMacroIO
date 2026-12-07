@@ -39,13 +39,13 @@ class TestAllocateDeliveriesZ:
     """Tests for the intermediate-delivery split of allocate_deliveries."""
 
     def test_full_supply_proportional_returns_orders(self, model: InputOutputModel) -> None:
-        """Verifies that Z equals Z0 when supply equals demand under the proportional rule."""
+        """Z equals Z0 when supply equals demand under the proportional rule."""
         m = model
         Z = m.allocate_deliveries(x=m.x0, O=m.Z0, cd=m.c0, fd={}, d=m.x0, rule="no")["Z"]
         np.testing.assert_allclose(Z, m.Z0, rtol=1e-10)
 
     def test_half_supply_proportional_scales_rows(self, model: InputOutputModel) -> None:
-        """Verifies that constraining two sectors independently scales their delivery rows."""
+        """Constraining two sectors independently scales their delivery rows."""
         m = model
         x = np.array([30.0, 20.0, 40.0])
         Z = m.allocate_deliveries(x=x, O=m.Z0, cd=m.c0, fd={}, d=m.x0, rule="no")["Z"]
@@ -54,7 +54,7 @@ class TestAllocateDeliveriesZ:
         np.testing.assert_allclose(Z[2, :], m.Z0[2, :],                  rtol=1e-10)
 
     def test_supplier_priority_tight_constraint(self, model: InputOutputModel) -> None:
-        """Verifies that supplier priority applies the fill ratio against total orders."""
+        """Supplier priority applies the fill ratio against total orders."""
         m = model
         x = np.array([15.0, 40.0, 40.0])
         Z = m.allocate_deliveries(x=x, O=m.Z0, cd=m.c0, fd={}, d=m.x0, rule="yes")["Z"]
@@ -76,14 +76,12 @@ class TestAllocateDeliveriesZ:
     def test_zero_demand_sector_yields_no_nan(self, model: InputOutputModel) -> None:
         """A sector with zero demand and zero output propagates no NaN into its deliveries."""
         m = model
-        # Sector 1: x=0, d=0; safe-divide guard prevents NaN.
         d = m.x0.copy()
         d[1] = 0.0
         x = m.x0.copy()
         x[1] = 0.0
         Z = m.allocate_deliveries(x=x, O=m.Z0, cd=m.c0, fd={}, d=d, rule="no")["Z"]
         assert not np.any(np.isnan(Z))
-        # Sector 1 cannot deliver anything when its output is zero.
         np.testing.assert_allclose(Z[1, :], 0.0, atol=1e-10)
 
     def test_supplier_priority_zero_orders_yields_no_nan(self, model: InputOutputModel) -> None:
@@ -97,7 +95,7 @@ class TestAllocateDeliveriesZ:
         np.testing.assert_allclose(out["Z"][0, :], 0.0, atol=1e-10)
 
     def test_unknown_rule_raises(self, model: InputOutputModel) -> None:
-        """Verifies that an unknown allocation rule raises ValueError."""
+        """An unknown allocation rule raises ValueError."""
         m = model
         with pytest.raises(ValueError, match="rule must be one of"):
             m.allocate_deliveries(x=m.x0, O=m.Z0, cd=m.c0, fd={}, d=m.x0, rule="supplier")
@@ -142,7 +140,6 @@ class TestAllocateDeliveriesC:
         c = m.allocate_deliveries(x=x, O=m.Z0, cd=m.c0, fd={}, d=m.x0, rule="yes")["consumption"]
         expected_c0 = m.c0[0] * 15.0 / 35.0   # = 225/35
         np.testing.assert_allclose(c[0], expected_c0, rtol=1e-10)
-        # Sectors 1 and 2 are at full supply; their consumption is unaffected.
         np.testing.assert_allclose(c[1:], m.c0[1:], rtol=1e-10)
 
     def test_supplier_priority_full_supply_returns_desired(
@@ -156,7 +153,7 @@ class TestAllocateDeliveriesC:
     def test_consumption_non_negative_at_half_capacity(
         self, model: InputOutputModel
     ) -> None:
-        """Verifies that realised consumption is non-negative under half-capacity output."""
+        """Realised consumption is non-negative under half-capacity output."""
         m = model
         x = m.x0 * 0.5
         c = m.allocate_deliveries(x=x, O=m.Z0 * 0.5, cd=m.c0, fd={}, d=m.x0, rule="no")["consumption"]
@@ -296,7 +293,7 @@ class TestInventoryS:
     def test_excess_deliveries_accumulate_stocks(
         self, bare_model: InputOutputModel
     ) -> None:
-        """Verifies that inventories accumulate when deliveries exceed production requirements."""
+        """Inventories accumulate when deliveries exceed production requirements."""
         m = bare_model
         x = np.array([5.0, 5.0])
         S = np.array([[1.0, 0.0], [0.0, 1.0]])
@@ -309,7 +306,7 @@ class TestInventoryS:
     def test_floor_binds_giving_non_negative_inventories(
         self, bare_model: InputOutputModel
     ) -> None:
-        """Verifies that the zero floor is binding and no inventory entry turns negative."""
+        """The zero floor is binding and no inventory entry turns negative."""
         m = bare_model
         x = np.array([10.0, 10.0])
         S = np.array([[1.0, 2.0], [3.0, 1.0]])
@@ -324,7 +321,7 @@ class TestProfitPi:
     """Tests for the profit_pi accounting identity method."""
 
     def test_doubling_inputs_doubles_profits(self, model: InputOutputModel) -> None:
-        """Verifies that proportional doubling of output and all inputs doubles profits."""
+        """Proportional doubling of output and all inputs doubles profits."""
         m = model
         x2 = 2.0 * m.x0
         Z2 = 2.0 * m.Z0
@@ -367,7 +364,7 @@ class TestSavingsRegional:
         assert np.isclose(result[0], 50.0, rtol=1e-10)
 
     def test_higher_consumption_reduces_savings(self, model: InputOutputModel) -> None:
-        """Verifies that savings fall when consumption rises, holding income fixed."""
+        """Savings fall when consumption rises, holding income fixed."""
         m = model
         income = np.array([100.0])
         s_low = m.savings_s_regional(
@@ -379,7 +376,7 @@ class TestSavingsRegional:
         assert s_high[0] < s_low[0]
 
     def test_zero_consumption_savings_equals_income(self, model: InputOutputModel) -> None:
-        """Verifies that savings equal income when consumption is zero."""
+        """Savings equal income when consumption is zero."""
         m = model
         income = np.array([100.0])
         c = np.array([0.0])

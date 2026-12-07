@@ -1,7 +1,4 @@
-"""Tests for the producing_x and hire_fire methods of InputOutputModel.
-
-Fixtures shared across the suite are defined in conftest.py.
-"""
+"""Tests for the producing_x and hire_fire methods of InputOutputModel."""
 
 from __future__ import annotations
 
