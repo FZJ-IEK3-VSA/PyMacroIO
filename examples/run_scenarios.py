@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""
-Baseline and example scenario runner producing figures in figures/.
-
-Run from the PyMacroIO-main directory with python examples/run_scenarios.py.
-"""
+"""Baseline and example scenario runner; run from PyMacroIO-main, figures go to figures/."""
 
 import logging
 import sys

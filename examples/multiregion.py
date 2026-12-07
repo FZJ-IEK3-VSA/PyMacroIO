@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""
-Multi-region example writing four baseline-replication and shock figures to figures/.
-
-Baselines are indexed to period 0 = 100 and shocks shown as % change from baseline.
-"""
+"""Multi-region example writing four baseline-replication and shock figures to figures/."""
 
 from pathlib import Path
 
@@ -70,7 +66,9 @@ for r in range(m2.n_regions):
 
 
 # 3. R=2 consumption shock - Region 0 only
-print("\nRunning R=2 consumption shock (Region 0, intensity=0.25, duration=5) ...")
+shock_start, shock_dur, shock_intensity = 2, 5, 0.25
+print(f"\nRunning R=2 consumption shock (Region 0, intensity={shock_intensity}, "
+      f"duration={shock_dur}) ...")
 cfg2s = ModelConfig(
     n_periods=40,
     time_frequency="daily",
@@ -80,7 +78,6 @@ cfg2s = ModelConfig(
 )
 m2s = InputOutputModel(config=cfg2s)
 
-shock_start, shock_dur, shock_intensity = 2, 5, 0.25
 m2s.epsilon_r[0, shock_start : shock_start + shock_dur] = shock_intensity
 
 r2s = m2s.run_model(validate=True)
@@ -103,7 +100,9 @@ for r in range(m2s.n_regions):
 
 
 # 4. R=2 input-availability shock - key supplier across full economy
-print("\nRunning R=2 input-availability shock (key supplier, reduction=0.5, duration=5) ...")
+input_reduction = 0.5
+print(f"\nRunning R=2 input-availability shock (key supplier, reduction={input_reduction}, "
+      f"duration={shock_dur}) ...")
 cfg2i = ModelConfig(
     n_periods=40,
     time_frequency="daily",
@@ -115,7 +114,7 @@ m2i = InputOutputModel(config=cfg2i)
 
 key_label = key_supplier_sector_label(m2i)
 for t in range(shock_start, shock_start + shock_dur):
-    m2i.apply_input_availability_shock(key_label, time_period=t, reduction_pct=0.5)
+    m2i.apply_input_availability_shock(key_label, time_period=t, reduction_pct=input_reduction)
 
 r2i = m2i.run_model(validate=True)
 
