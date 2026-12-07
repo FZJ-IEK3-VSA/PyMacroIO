@@ -113,8 +113,9 @@ baseline_run = manager.run_baseline(force=True)
 **Scenarios and uncertainty**
 
 - `ScenarioManager`: cached baseline, scenario runs with shock callables, comparison to baseline
-- Shock helpers: `run_consumption_shock_scenario`, `run_input_availability_shock_scenario`, `run_consumption_shock_all_prod_functions`, `run_input_availability_shock_all_prod_functions`, household-closure sensitivity variants, and `run_input_availability_sensitivity_panel`
+- Shock helpers: `run_consumption_shock_scenario`, `run_input_availability_shock_scenario`, `run_consumption_shock_all_prod_functions`, `run_input_availability_shock_all_prod_functions`, household-closure sensitivity variants, and `run_input_availability_sensitivity_panel`. Each accepts an optional `data=` (data dict or pickle path).
 - `MonteCarloUncertaintyAnalysis`: parameter sampling, ensemble runs, mean and quantile metrics for GDP, consumption, and gross output
+- Optional static baseline calibration: `calibrate_static` re-bases the data table to target-year GDP and structure (see `examples/static_calibration.py`)
 
 ## Example data
 
@@ -154,6 +155,8 @@ This work was initially supported by the Helmholtz Association under the Joint I
 4. Stadler, K., Wood, R., Bulavskaya, T., Södersten, C.-J., Simas, M., Schmidt, S., Usubiaga, A., Acosta-Fernández, J., Kuenen, J., Bruckner, M., Giljum, S., Lutter, S., Merciai, S., Schmidt, J. H., Theurl, M. C., Plutzar, C., Kastner, T., Eisenmenger, N., Erb, K.-H., … Tukker, A. (2025). EXIOBASE 3 (3.9.6) [Data set]. Zenodo. <https://doi.org/10.5281/zenodo.15689391>
 
 5. Miller, R. E., & Blair, P. D. (2009). Input-output analysis: foundations and extensions. Cambridge university press.
+
+6. Pothen, F., & Hübler, M. (2021). A forward calibration method for analyzing energy policy in new quantitative trade models. *Energy Economics*, 100, 105352. <https://doi.org/10.1016/j.eneco.2021.105352>
 
 <p align="left">
   <!-- logo:helmholtz:start -->
