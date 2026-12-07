@@ -1,7 +1,4 @@
-"""
-Monte Carlo uncertainty analysis.
-MonteCarloUncertaintyAnalysis draws parameters, runs the model per draw, and returns quantiles.
-"""
+"""Monte Carlo uncertainty analysis: parameter draws, model runs and quantiles."""
 
 from __future__ import annotations
 
@@ -24,8 +21,7 @@ logger = logging.getLogger(__name__)
 
 
 class MonteCarloUncertaintyAnalysis:
-    """Monte Carlo uncertainty analysis whose sampling bounds match the model's validated ranges,
-    bands reflecting parameter uncertainty only, which may persist after the shock ends."""
+    """Monte Carlo uncertainty analysis with sampling bounds matching the validated ranges."""
 
     def __init__(self, base_model: InputOutputModel, n_simulations: int = 1000):
         self.base_model    = base_model
@@ -33,8 +29,7 @@ class MonteCarloUncertaintyAnalysis:
         self.results: dict[str, Any] = {}
 
     def define_parameter_distributions(self) -> dict[str, Any]:
-        """Return parameter names, distribution types, bounds, and descriptions, savings_rate and
-        benefits being sampled per region and the rest applying to all regions."""
+        """Return parameter names, distribution types, bounds, and descriptions."""
         return {
             "rho1": {
                 "distribution": "uniform",
@@ -69,8 +64,7 @@ class MonteCarloUncertaintyAnalysis:
         }
 
     def sample_parameters(self, seed: int | None = None) -> dict[str, np.ndarray]:
-        """Sample from the defined distributions, drawing global parameters once per simulation and
-        per-region parameters independently per region with shape (R, n_simulations)."""
+        """Sample from the defined distributions, global once and per-region independently."""
         if seed is not None:
             np.random.seed(seed)
 
@@ -104,8 +98,7 @@ class MonteCarloUncertaintyAnalysis:
         shock_params: dict | None = None,
         seed: int = 42,
     ) -> dict[str, Any]:
-        """Sample parameters and run the model per draw under shock_scenario ("baseline",
-        "consumption", or "input_availability"), failed runs NaN-filled and excluded."""
+        """Sample parameters and run the model per draw under shock_scenario."""
         sampled_params = self.sample_parameters(seed)
         R  = self.base_model.n_regions
         TT = self.base_model.TT
@@ -150,8 +143,7 @@ class MonteCarloUncertaintyAnalysis:
     def _create_model_with_parameters(
         self, sampled_params: dict, simulation_idx: int
     ) -> InputOutputModel:
-        """Create a model instance parameterised from the sampled values, sharing the base model's
-        IO data dict by reference so the pkl is not re-read per draw."""
+        """Create a model from sampled values, sharing the base model's IO data dict."""
         model = InputOutputModel(
             n_periods=self.base_model.TT,
             time_frequency=self.base_model.time_frequency,
@@ -250,8 +242,7 @@ class MonteCarloUncertaintyAnalysis:
         return metrics
 
     def get_uncertainty_data_for_plotting(self, free_raw: bool = True) -> dict[str, Any]:
-        """Return uncertainty metrics for plot_results, where free_raw deletes the raw arrays after
-        the quantile summaries to bound peak memory in production-function loops."""
+        """Return uncertainty metrics for plot_results; free_raw deletes the raw arrays."""
         metrics = self.calculate_uncertainty_metrics()
         if free_raw:
             for key in ("gdp", "consumption", "gross_output", "gdp_regional"):

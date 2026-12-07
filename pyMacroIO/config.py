@@ -1,7 +1,4 @@
-"""
-ModelConfig dataclass and script-level run defaults.
-ModelConfig holds per-scenario overridable parameters, the script-level constants drive examples/.
-"""
+"""ModelConfig dataclass and script-level run defaults."""
 
 from __future__ import annotations
 
@@ -251,8 +248,7 @@ def build_subsistence_shares_vector(
     frisch: float = DEFAULT_LES_FRISCH,
     sector_elasticities: dict[str, float] | None = None,
 ) -> np.ndarray:
-    """Return an N-vector of LES subsistence shares for ModelConfig.subsistence_shares, share_i =
-    1 - eta_i / |frisch| clipped to [0, 0.95], matched by longest substring, unmatched eta=1."""
+    """Return an N-vector of LES subsistence shares 1 - eta_i / |frisch|, clipped to [0, 0.95]."""
     if frisch >= 0:
         raise ValueError(f"frisch must be negative; got {frisch}")
     table = LES_SECTOR_ELASTICITIES if sector_elasticities is None else sector_elasticities
@@ -289,8 +285,7 @@ _MATERIALS_EXCLUDE: list[str] = ["incineration", "landfill", "composting", "biog
 
 def classify_klems(sector_labels: list[str],
                    m_scope: str = "materials") -> dict[str, np.ndarray]:
-    """Return boolean (N,) masks keyed 'energy', 'materials', 'services', and 'other' (alias),
-    energy preceding materials, m_scope="intermediates" folding all non-energy into the M nest."""
+    """Return boolean (N,) masks keyed 'energy', 'materials', 'services' and 'other' (alias)."""
     N = len(sector_labels)
     e_mask = np.zeros(N, dtype=bool)
     m_mask = np.zeros(N, dtype=bool)

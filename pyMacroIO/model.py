@@ -1,7 +1,4 @@
-"""
-Core dynamic disequilibrium input-output model, single- or multi-region on the same code paths.
-estimate_essential_inputs_from_io_data is standalone as run_model re-calls it on technical change.
-"""
+"""Core dynamic disequilibrium input-output model, single- or multi-region."""
 
 from __future__ import annotations
 
@@ -83,8 +80,7 @@ def estimate_essential_inputs_from_io_data(
     top_n: int = 3,
     x0: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Estimate a 0/1 essential-input matrix from A for leontief.adapted. The forward and combined
-    linkage methods require x0, which excludes zero-output sectors from the means and the set."""
+    """Estimate a 0/1 essential-input matrix from A for leontief.adapted."""
     N = A_matrix.shape[0]
     A_essential = np.zeros_like(A_matrix)
 
@@ -1140,8 +1136,7 @@ class InputOutputModel:
         U_r_0: np.ndarray | None = None,
         desired_l_out: np.ndarray | None = None,
     ) -> np.ndarray:
-        """Update labour for period t via hiring/firing speeds and slack. fprod_l_t deflates the
-        labour-output ratio, and U_r_prev/U_r_0 are required only for wage_curve=True."""
+        """Update labour for period t via hiring/firing speeds and slack."""
         if not self.hiringfiring:
             if desired_l_out is not None:
                 desired_l_out[:] = l_[:, t - 1]
@@ -1205,8 +1200,7 @@ class InputOutputModel:
         gamma: np.ndarray | None = None,
         beta: np.ndarray | None = None,
     ) -> tuple[float, np.ndarray]:
-        """Update consumption demand from household closure, persistence, and expectations. Income
-        tax reduces capacity only (savings unaffected), and non-zero gamma/beta activate LES."""
+        """Update consumption demand from household closure, persistence, and expectations."""
         bct = self.base_consumption_total if base_consumption_total is None else float(base_consumption_total)
         sr  = self.savings_rate           if savings_rate           is None else savings_rate
         hcm = self.household_closure_mode if household_closure_mode is None else household_closure_mode
@@ -1309,8 +1303,7 @@ class InputOutputModel:
         fprod_k: np.ndarray | None = None,
         S_tar: np.ndarray | None = None,
     ) -> dict:
-        """Compute feasible output per sector from labour, inventories, and supplier constraints.
-        fprod_k enters the klems branch only, and S_tar is needed when import flexibility is on."""
+        """Compute feasible output per sector from labour, inventories, and supplier constraints."""
         fprod_l_eff = self.fprod_l_ if fprod_l is None else fprod_l
         fprod_k_eff = self.fprod_k_ if fprod_k is None else fprod_k
 
@@ -1421,8 +1414,6 @@ class InputOutputModel:
                     "prod_function='klems' requires KLEMS masks and l0_by_skill. "
                     "Ensure prod_function='klems' was set before _initialize_data()."
                 )
-
-            # All _klems_* quantities below are pre-computed at initialisation.
 
             # KL bundle, with xcap (= xcap_L) already computed above from l_[:,t] / l_[:,0].
             xcap_K = xcap0 * fprod_k_eff
@@ -1631,8 +1622,7 @@ class InputOutputModel:
     def apply_consumption_shock(
         self, start: int, duration: int, intensity: float, region: int | None = None
     ) -> None:
-        """Set epsilon_r[r, t] = intensity for t in [start, start+duration). epsilon_ stays a view
-        into epsilon_r[0]."""
+        """Set epsilon_r[r, t] = intensity for t in [start, start+duration)."""
         regions = range(self.n_regions) if region is None else [region]
         for r in regions:
             for t in range(start, min(start + duration, self.TT)):
@@ -1641,8 +1631,7 @@ class InputOutputModel:
     def apply_input_availability_shock(
         self, input_sector_label: str, time_period: int, reduction_pct: float
     ) -> tuple[int, float]:
-        """Record a supplier-side input-availability shock capping the supplier's output for the
-        period, so downstream shortages arise via reduced deliveries and inventory drawdown."""
+        """Record an input-availability shock capping the supplier's output for the period."""
         if input_sector_label not in self.label_to_index:
             raise ValueError(
                 f"Sector label '{input_sector_label}' not found. "
@@ -1659,8 +1648,7 @@ class InputOutputModel:
         return input_sector_idx, reduction_pct
 
     def _build_price_inverses(self, A: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """Cost-push Leontief inverses (I - A*passthrough)^-1 for upward and downward pass-through,
-        where scaling A tunes the retained network amplification."""
+        """Cost-push Leontief inverses (I - A*passthrough)^-1, upward and downward."""
         _I = np.eye(self.N)
         try:
             L_pos = np.linalg.inv(_I - A * self.price_passthrough_pos)
@@ -1676,8 +1664,7 @@ class InputOutputModel:
         self, sector_label: str, time_period: int, delta_cost: float,
         duration: int | None = None,
     ) -> tuple[int, float]:
-        """Record a direct unit-cost shock (a fraction of base unit cost, > -1) active for duration
-        periods from time_period, duration=None being a permanent level shift."""
+        """Record a direct unit-cost shock (fraction of base unit cost, > -1) from time_period."""
         if sector_label not in self.label_to_index:
             raise ValueError(
                 f"Sector label '{sector_label}' not found. "
@@ -1737,8 +1724,7 @@ class InputOutputModel:
         capacity_pct: float,
         household_capacity_pct: float | None = None,
     ) -> tuple[int, int, float, float]:
-        """Cap deliveries from one supplier sector to one region's buyers at capacity_pct of the
-        baseline bilateral flow, binding intermediate orders and household demand."""
+        """Cap deliveries from one supplier sector to one region's buyers at capacity_pct."""
         if supplier_sector_label not in self.label_to_index:
             raise ValueError(
                 f"Sector label '{supplier_sector_label}' not found. "
@@ -1799,8 +1785,7 @@ class InputOutputModel:
         time_period: int,
         cap_level: float,
     ) -> tuple[int, float]:
-        """Cap the import supplement from one RoW sector in a period at cap_level (base-table units
-        per period), scaling entries down when binding and leaving unregistered pairs unbounded."""
+        """Cap the import supplement from one RoW sector in a period at cap_level."""
         if supplier_sector_label not in self.label_to_index:
             raise ValueError(
                 f"Sector label '{supplier_sector_label}' not found. "
@@ -1857,8 +1842,7 @@ class InputOutputModel:
 
     def set_supplement_sources(self, input_sector_label: str,
                                source_sector_labels: list[str]) -> None:
-        """Register an ordered source list for an input row's supplement, replacing the default RoW
-        source, where earlier sources fill first within their registered capacities."""
+        """Register an ordered source list for an input row's supplement."""
         for lbl in [input_sector_label] + list(source_sector_labels):
             if lbl not in self.label_to_index:
                 raise ValueError(f"Sector label {lbl!r} not found.")
@@ -1873,8 +1857,7 @@ class InputOutputModel:
         return (src,) if src >= 0 else ()
 
     def _cap_import_supplement(self, import_supplement: np.ndarray, t: int) -> None:
-        """Allocate each input row's supplement across its ordered sources within their capacities,
-        scaling down when binding and recording per-source amounts for the revenue credit."""
+        """Allocate each input row's supplement across its ordered sources within capacity."""
         self._supp_by_source_ = {}
         self._supp_alloc_ = {}
         caps = self.import_supplement_caps_.get(t)
@@ -1904,8 +1887,7 @@ class InputOutputModel:
             self._supp_alloc_[int(i)] = (placed, alloc)
 
     def apply_technical_change(self, t: int, new_A: np.ndarray) -> None:
-        """Replace A by new_A ((N, N), column sums < 1) from period t onwards. Distinct periods are
-        cumulative, the same t overwrites, and calls must precede run_model."""
+        """Replace A by new_A ((N, N), column sums < 1) from period t onwards."""
         if new_A.shape != self.A.shape:
             raise ValueError(f"new_A shape {new_A.shape} does not match A shape {self.A.shape}")
         if not (new_A >= 0).all():
@@ -1926,8 +1908,7 @@ class InputOutputModel:
         prod_L: float = 1.0,
         prod_K: float = 1.0,
     ) -> int:
-        """Register a factor productivity change from period t onwards, prod_L/prod_K > 1 being more
-        efficient. Calls cumulate, the same pair overwrites, and all must precede run_model."""
+        """Register a factor productivity change from period t onwards (> 1 is more efficient)."""
         if sector_label not in self.label_to_index:
             raise ValueError(
                 f"Sector label '{sector_label}' not found. "
@@ -2125,8 +2106,7 @@ class InputOutputModel:
         step_callback=None,
         store_delivery_rows=None,
     ) -> dict:
-        """Simulate all TT periods and return a results dict. store_delivery_rows keeps per-row
-        delivery stacks alone, and step_callback(t, gdp_r_t, gdp_r_0) may raise ConvergenceAbort."""
+        """Simulate all TT periods and return a results dict."""
         for _name, _sched in (("baseline_trend_r", self.baseline_trend_r),
                               ("xi_r", self.xi_r)):
             if _sched is not None and (

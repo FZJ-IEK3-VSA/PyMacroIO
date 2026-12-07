@@ -1,7 +1,4 @@
-"""
-Entry point for `python -m pyMacroIO`.
-Runs the baseline and example scenario figures, equivalent to `python -m examples.run_scenarios`.
-"""
+"""Entry point for `python -m pyMacroIO`: runs the baseline and example scenario figures."""
 
 from __future__ import annotations
 

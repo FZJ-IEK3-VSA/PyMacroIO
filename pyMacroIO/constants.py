@@ -1,7 +1,4 @@
-"""
-Calibration constants and enumerated mode strings.
-All values are hard-coded defaults and validation bounds (ModelConfig carries scenario overrides).
-"""
+"""Calibration constants, validation bounds and enumerated mode strings."""
 
 from __future__ import annotations
 

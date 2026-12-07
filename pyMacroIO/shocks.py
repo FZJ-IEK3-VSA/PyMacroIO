@@ -1,11 +1,9 @@
-"""
-Module-level scenario runner functions and shock helpers.
-These orchestrate ScenarioManager, MonteCarloUncertaintyAnalysis, and plotting in single calls.
-"""
+"""Module-level scenario runner functions and shock helpers."""
 
 from __future__ import annotations
 
 import logging
+import os
 import traceback
 from typing import Any
 
@@ -44,10 +42,20 @@ from .plotting import (
 logger = logging.getLogger(__name__)
 
 
+# Dataset selection
+def _manager_for(config: ModelConfig, data: Any = None) -> ScenarioManager:
+    """Return a ScenarioManager on the default dataset, a data dict or a pickle path."""
+    if data is None:
+        return ScenarioManager(config)
+    if isinstance(data, (str, os.PathLike)):
+        config.data_path = os.fspath(data)
+        return ScenarioManager(config)
+    return ScenarioManager(config, data_dict=data)
+
+
 # Key-supplier helpers
 def key_supplier_sector_label(model: InputOutputModel) -> str:
-    """Return the sector label with the largest forward supply (row sum of A), the most widely
-    relied-upon supplier, so an input-availability shock to it is likely to bind downstream."""
+    """Return the sector label with the largest forward supply (row sum of A)."""
     row_sums = np.sum(model.A, axis=1)
     return model.sector_labels[int(np.argmax(row_sums))]
 
@@ -111,15 +119,17 @@ def run_consumption_shock_scenario(
     prod_function: str = "leontief",
     shock_spec: ConsumptionShockSpec | None = None,
     household_closure_mode: str = "return_to_base",
+    *,
+    data: Any = None,
 ):
     """Run a consumption-shock scenario and return (scenario_run, baseline_run)."""
     spec = _resolve_consumption_shock_spec(intensity, duration, start, shock_spec)
-    manager = ScenarioManager(ModelConfig(
+    manager = _manager_for(ModelConfig(
         n_periods=SIMULATION_PERIODS,
         time_frequency="daily",
         prod_function=prod_function,
         household_closure_mode=household_closure_mode,
-    ))
+    ), data)
     manager.run_baseline(force=True)
 
     def consumption_shock(model: InputOutputModel) -> None:
@@ -147,18 +157,20 @@ def run_input_availability_shock_scenario(
     inventory_days: float | None = INPUT_SHOCK_DEFAULT_INVENTORY_DAYS,
     shock_spec: InputAvailabilityShockSpec | None = None,
     household_closure_mode: str = "return_to_base",
+    *,
+    data: Any = None,
 ):
     """Run an input-availability shock scenario and return (scenario_run, baseline_run)."""
     spec = _resolve_input_availability_shock_spec(
         reduction_pct, duration, start, inventory_days, input_sector_label, shock_spec
     )
-    manager = ScenarioManager(ModelConfig(
+    manager = _manager_for(ModelConfig(
         n_periods=SIMULATION_PERIODS,
         time_frequency="daily",
         prod_function=prod_function,
         inventory_days=spec.inventory_days,
         household_closure_mode=household_closure_mode,
-    ))
+    ), data)
     manager.run_baseline(force=True)
     baseline_run = manager.run_baseline(force=False)
     sector_label = (
@@ -192,6 +204,8 @@ def run_consumption_shock_household_closure_sensitivity(
     closure_modes: list[str] | None = None,
     save_path: str | None = None,
     n_simulations: int = MC_PLOT_SIMULATIONS,
+    *,
+    data: Any = None,
 ) -> dict[str, dict[str, Any]]:
     """Run the consumption shock for each household closure mode with MC bands."""
     modes = _resolve_household_closure_modes(closure_modes)
@@ -206,6 +220,7 @@ def run_consumption_shock_household_closure_sensitivity(
             start=start,
             prod_function=prod_function,
             household_closure_mode=closure_mode,
+            data=data,
         )
         mc = MonteCarloUncertaintyAnalysis(baseline_run.model, n_simulations=n_simulations)
         mc.run_uncertainty_analysis(
@@ -237,6 +252,8 @@ def run_input_availability_shock_household_closure_sensitivity(
     closure_modes: list[str] | None = None,
     save_path: str | None = None,
     n_simulations: int = MC_PLOT_SIMULATIONS,
+    *,
+    data: Any = None,
 ) -> dict[str, dict[str, Any]]:
     """Run the input-availability shock for each household closure mode with MC bands."""
     spec = _resolve_input_availability_shock_spec(
@@ -260,6 +277,7 @@ def run_input_availability_shock_household_closure_sensitivity(
                 tier=spec.tier,
             ),
             household_closure_mode=closure_mode,
+            data=data,
         )
         if sector_label is None:
             sector_label = key_supplier_sector_label(baseline_run.model)
@@ -296,6 +314,8 @@ def run_consumption_shock_all_prod_functions(
     save_path: str | None = None,
     n_simulations: int = MC_PLOT_SIMULATIONS,
     household_closure_mode: str = "return_to_base",
+    *,
+    data: Any = None,
 ) -> None:
     """Run the consumption shock for all production functions and plot together."""
     production_functions = ["leontief", "leontief.adapted", "linear", "ces", "klems"]
@@ -312,6 +332,7 @@ def run_consumption_shock_all_prod_functions(
                 start=start,
                 prod_function=prod_func,
                 household_closure_mode=household_closure_mode,
+                data=data,
             )
             if time_frequency is None:
                 time_frequency = scenario_run.model.time_frequency
@@ -348,9 +369,10 @@ def run_input_availability_shock_all_prod_functions(
     n_simulations: int = MC_PLOT_SIMULATIONS,
     shock_spec: InputAvailabilityShockSpec | None = None,
     household_closure_mode: str = "return_to_base",
+    *,
+    data: Any = None,
 ) -> None:
-    """Run the input-availability shock for all production functions and plot together, using
-    the stress-tier spec by default so that substitution differences are visible."""
+    """Run the input-availability shock for all production functions and plot together."""
     spec = _resolve_input_availability_shock_spec(
         reduction_pct,
         duration,
@@ -379,6 +401,7 @@ def run_input_availability_shock_all_prod_functions(
                     tier=spec.tier,
                 ),
                 household_closure_mode=household_closure_mode,
+                data=data,
             )
             if sector_label is None:
                 sector_label = key_supplier_sector_label(baseline_run.model)
@@ -417,6 +440,8 @@ def run_input_availability_sensitivity_panel(
     input_sector_label: str | None = None,
     prod_function: str = "leontief",
     save_path: str | None = None,
+    *,
+    data: Any = None,
 ) -> None:
     """Run a sensitivity panel, moderate vs. stress shock crossed with low vs. high inventory."""
     case_specs = [
@@ -458,6 +483,7 @@ def run_input_availability_sensitivity_panel(
             start=INPUT_SHOCK_DEFAULT_START,
             prod_function=prod_function,
             inventory_days=spec["inventory_days"],
+            data=data,
         )
         if time is None:
             time           = np.arange(scenario_run.model.TT)

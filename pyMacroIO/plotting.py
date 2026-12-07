@@ -1,7 +1,4 @@
-"""
-Standalone plotting functions holding all matplotlib logic, with no internal-module imports.
-The model class exposes thin wrappers delegating here, so existing call-sites work unchanged.
-"""
+"""Standalone plotting functions holding all matplotlib logic."""
 
 from __future__ import annotations
 
@@ -24,8 +21,7 @@ def plot_uncertainty_bands(
     start_period: int = 0,
     colour: str | None = None,
 ) -> None:
-    """Draw 5-95% and 25-75% MC uncertainty bands (parameter uncertainty only) onto axes, as %
-    change from baseline centred on current_results when baseline_results is provided."""
+    """Draw 5-95% and 25-75% Monte Carlo uncertainty bands onto axes."""
     output_data: dict = {}
     if "gross_output" in uncertainty_data:
         gd = uncertainty_data["gross_output"]
@@ -129,8 +125,7 @@ def plot_regional_results(
     title_suffix: str = "",
     save_path: str | None = None,
 ) -> None:
-    """Plot per-region and aggregate output in a grid of subplots, as % deviation with
-    baseline_results and normalised to period-0=100 without."""
+    """Plot per-region and aggregate output in a grid of subplots."""
     R    = model.n_regions
     TT   = model.TT
     time = np.arange(TT)

@@ -1,10 +1,8 @@
-"""
-Scenario and run-result data structures, and ScenarioManager.
-These objects describe a run, hold its results, and coordinate baseline caching and comparisons.
-"""
+"""Scenario and run-result data structures, and ScenarioManager."""
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass, field
 from typing import Any
 from collections.abc import Callable
@@ -83,18 +81,28 @@ INPUT_AVAILABILITY_STRESS_SHOCK_SPEC = InputAvailabilityShockSpec(
 class ScenarioManager:
     """Coordinate baseline and scenario runs, caching the baseline result for comparisons."""
 
-    def __init__(self, base_config: ModelConfig):
+    def __init__(self, base_config: ModelConfig, data_dict: dict | None = None):
+        """Hold the base config and an optional data dict used instead of config.data_path."""
         self.base_config = base_config.clone()
+        self._data_dict = copy.deepcopy(data_dict) if data_dict is not None else None
         self._baseline_cache: ScenarioRunResult | None = None
 
     def _instantiate_model(self, config: ModelConfig):
         """Create and return a model instance from the given config."""
         # Import here to avoid a top-level circular dependency
         from .model import InputOutputModel
+        if self._data_dict is None:
+            return InputOutputModel(
+                n_periods=config.n_periods,
+                time_frequency=config.time_frequency,
+                config=config,
+            )
+        # Each model gets its own copy, so no run can alter the data of another.
         return InputOutputModel(
             n_periods=config.n_periods,
             time_frequency=config.time_frequency,
             config=config,
+            _data_dict=copy.deepcopy(self._data_dict),
         )
 
     def run_baseline(self, force: bool = False) -> ScenarioRunResult:

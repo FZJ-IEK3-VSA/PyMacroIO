@@ -1,7 +1,4 @@
-"""
-pyMacroIO dynamic disequilibrium model with input-output structure.
-The public API is the set of names in __all__ below.
-"""
+"""pyMacroIO dynamic disequilibrium model with input-output structure."""
 
 from __future__ import annotations
 
@@ -78,6 +75,17 @@ from .shocks import (
     key_supplier_sector_label_in_region,
 )
 
+# Static baseline calibration (optional)
+from .calibration import (
+    calibrate_static,
+    calibrate_path,
+    VAShareTarget,
+    OutputTarget,
+    FinalDemandTarget,
+    StaticCalibrationResult,
+    CalibrationError,
+)
+
 # Standalone plotting functions
 from .plotting import (
     plot_results,
@@ -91,6 +99,14 @@ from .plotting import (
 __all__ = [
     # Exceptions
     "ConvergenceAbort",
+    "CalibrationError",
+    # Static baseline calibration (optional)
+    "calibrate_static",
+    "calibrate_path",
+    "VAShareTarget",
+    "OutputTarget",
+    "FinalDemandTarget",
+    "StaticCalibrationResult",
     # Config
     "ModelConfig",
     "build_subsistence_shares_vector",
