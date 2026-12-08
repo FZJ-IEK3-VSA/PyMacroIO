@@ -85,7 +85,7 @@ from pyMacroIO import ModelConfig, ScenarioManager
 config = ModelConfig(
     n_periods=60,
     gov_income_elasticity=-0.3,        # counter-cyclical government spending
-    investment_closure="keynesian",     # scales investment with lagged savings
+    investment_closure="savings_driven",  # moves investment with lagged savings
 )
 manager = ScenarioManager(config)
 baseline_run = manager.run_baseline(force=True)
@@ -101,7 +101,7 @@ baseline_run = manager.run_baseline(force=True)
 - Labour: sector-specific hiring and firing speeds, disruption, and capacity bounds
 - Household demand: Muellbauer rule or LES (`subsistence_shares`); closure modes `return_to_base`, `scarred`, `frozen`; LES calibration via `build_subsistence_shares_vector`
 - Government spending: income-indexed with elasticity `gov_income_elasticity` (default 0.0 holds spending at the base-year level)
-- Investment closure: `investment_closure="keynesian"` scales investment demand with lagged aggregate savings; default `"fixed"` holds it at base year
+- Investment closure: `investment_closure="savings_driven"` moves investment with lagged savings, `"accelerator"` with lagged GDP; default `"fixed"` holds it at base year
 - Technical change: piecewise-constant productivity events
 
 **Trade closures**
@@ -113,7 +113,7 @@ baseline_run = manager.run_baseline(force=True)
 **Scenarios and uncertainty**
 
 - `ScenarioManager`: cached baseline, scenario runs with shock callables, comparison to baseline
-- Shock helpers: `run_consumption_shock_scenario`, `run_input_availability_shock_scenario`, `run_consumption_shock_all_prod_functions`, `run_input_availability_shock_all_prod_functions`, household-closure sensitivity variants, and `run_input_availability_sensitivity_panel`. Each accepts an optional `data=` (data dict or pickle path).
+- Shock helpers: `run_consumption_shock_scenario`, `run_input_availability_shock_scenario`, `run_consumption_shock_all_prod_functions`, `run_input_availability_shock_all_prod_functions`, household-closure sensitivity variants, and `run_input_availability_sensitivity_panel`. Each accepts optional keywords `data=` (data dict or pickle path), `n_periods=` and `time_frequency=`.
 - `MonteCarloUncertaintyAnalysis`: parameter sampling, ensemble runs, mean and quantile metrics for GDP, consumption, and gross output
 - Optional static baseline calibration: `calibrate_static` re-bases the data table to target-year GDP and structure (see `examples/static_calibration.py`)
 
@@ -144,7 +144,7 @@ This work was initially supported by the Helmholtz Association under the Joint I
 
 ## References
 
-0. Ross, A. G. (2026). Dynamic Disequilibrium Macroeconomic Model with Input-Output Structure. [10.5281/zenodo.21884596](https://doi.org/10.5281/zenodo.21884597)
+0. Ross, A. G. (2026). Dynamic Disequilibrium Macroeconomic Model with Input-Output Structure. [10.5281/zenodo.21884597](https://doi.org/10.5281/zenodo.21884597)
 
 1. Pichler, A., Pangallo, M., del Rio-Chanona, R. M., Lafond, F., & Farmer, J. D. (2022). Forecasting the propagation of pandemic shocks with a dynamic input–output model. *Journal of Economic Dynamics and Control*, 144, 104527. <https://doi.org/10.1016/j.jedc.2022.104527>
 
