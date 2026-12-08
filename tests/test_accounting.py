@@ -251,11 +251,12 @@ class TestRunLevelIdentities:
         m, r = self._run(minimal_data_dict)
         self._assert_identities(m, r)
 
-    def test_identities_endogenous_closures(self, minimal_data_dict: dict) -> None:
+    @pytest.mark.parametrize("closure", ["savings_driven", "accelerator"])
+    def test_identities_endogenous_closures(self, minimal_data_dict: dict, closure: str) -> None:
         """Verifies adding-up and the GDP identity with endogenous government and investment."""
         m, r = self._run(
             minimal_data_dict,
-            investment_closure="keynesian",
+            investment_closure=closure,
             gov_income_elasticity=0.5,
         )
         self._assert_identities(m, r)

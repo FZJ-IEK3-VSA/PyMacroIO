@@ -1059,7 +1059,8 @@ STEADY_SETTINGS = [
     {"household_closure_mode": "scarred"},
     {"household_closure_mode": "frozen"},
     {"subsistence_shares": 0.3},
-    {"investment_closure": "keynesian"},
+    {"investment_closure": "savings_driven"},
+    {"investment_closure": "accelerator"},
     {"gov_income_elasticity": 0.5},
     {"firm_priority": "yes"},
     {"price_passthrough_enabled": True},
@@ -1113,11 +1114,21 @@ class TestStationarityDiagnostic:
         assert any("set_essential_inputs" in w for w in result.diagnostics["warnings"])
 
     def test_income_tax_drift(self, wide_data: dict) -> None:
-        """income_tax_rate=0.1 moves the baseline: both drifts > 1e-3 and a warning."""
-        result = calibrate_static(wide_data, CASE_B, config=ModelConfig(income_tax_rate=0.1))
+        """Under "shift" a tax of 0.1 moves the baseline: both drifts > 1e-3 and a drift warning."""
+        result = calibrate_static(
+            wide_data, CASE_B,
+            config=ModelConfig(income_tax_rate=0.1, household_rate_mode="shift"),
+        )
         assert result.diagnostics["baseline_drift_base"] > 1e-3
         assert result.diagnostics["baseline_drift_calibrated"] > 1e-3
-        assert len(result.diagnostics["warnings"]) > 0
+        assert any("drifts" in w for w in result.diagnostics["warnings"])
+
+    def test_income_tax_no_drift_in_benchmark_mode(self, wide_data: dict) -> None:
+        """Under the default benchmark mode a tax of 0.1 holds in the base year: drifts <= 1e-6."""
+        result = calibrate_static(wide_data, CASE_B, config=ModelConfig(income_tax_rate=0.1))
+        assert result.diagnostics["baseline_drift_base"] <= 1e-6
+        assert result.diagnostics["baseline_drift_calibrated"] <= 1e-6
+        assert not any("drifts" in w for w in result.diagnostics["warnings"])
 
     def test_switched_off(self, wide_data: dict) -> None:
         """check_stationarity=False reports None for both drifts."""
@@ -1221,10 +1232,10 @@ class TestValidation:
             calibrate_static(wide_data, gdp_factor)
 
     def test_gdp_factor_labels_not_unique(self, wide_data: dict) -> None:
-        """A mapping on data whose region labels are not unique raises gdp_factor."""
+        """Data with repeated region labels is rejected by the loader, naming region_labels."""
         d = copy.deepcopy(wide_data)
         d["region_labels"] = ["R", "R"]
-        with pytest.raises(CalibrationError, match="gdp_factor"):
+        with pytest.raises(CalibrationError, match="region_labels must be unique"):
             calibrate_static(d, {"R": 1.2})
 
     def test_base_gdp(self) -> None:
