@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import copy
+import warnings
 from dataclasses import dataclass, field
 
 import numpy as np
 
 from .constants import (
     HOUSEHOLD_CLOSURE_MODES,
+    HOUSEHOLD_RATE_MODES,
+    ESSENTIAL_FORWARD_LINKAGES,
+    INVESTMENT_CLOSURE_ALIASES,
     INVESTMENT_CLOSURE_MODES,
+    INVESTMENT_SAVINGS_SCOPES,
     PRODUCTION_FUNCTIONS,
     FIRM_PRIORITY_MODES,
     CES_ELASTICITY_DEFAULT,
@@ -34,14 +39,18 @@ class ModelConfig:
     prod_function: str = "leontief.adapted"
     hiringfiring: bool = True
     firm_priority: str = "no"
+    # Forward linkage of the essential-input score: "ghosh" or "leontief" (A alone).
+    essential_forward_linkage: str = "ghosh"
     inventory_days: np.ndarray | None = None
     inventory_days_daily: float = 2.0
     inventory_days_other: float = 2.0
     # Path to the IO data pickle.
     data_path: str = "data/example_data.pkl"
-    savings_rate: None | float | np.ndarray = None
+    savings_rate: None | float | list[float] | np.ndarray = None   # scalar or one per region
     ces_elasticity: float | list[float] = CES_ELASTICITY_DEFAULT
     income_tax_rate: float | list[float] = 0.0
+    # "benchmark": the rates hold in the base year; "shift": they apply from period 1.
+    household_rate_mode: str = "benchmark"
     # Per-sector fraction of an inventory shortfall coverable by external imports.
     import_flexibility: float | list[float] = 0.0
     # Per-sector cap on RoW output diverted per period for import_flexibility. Ignored without RoW.
@@ -55,16 +64,24 @@ class ModelConfig:
     n_regions: int = 1
     region_map: np.ndarray | None = None
     region_labels: list[str] | None = None
+    # Rest-of-world region: "auto" (by label), a label, an index, or None.
+    row_region: str | int | None = "auto"
 
     # Income elasticity of government spending. 0.0 = fixed; positive = pro-cyclical.
     gov_income_elasticity: float = 0.0
-    # Investment closure: "fixed" holds base-year investment; "keynesian" scales by lagged savings.
+    # Share of the change in income-tax revenue from its base-year level spent by government.
+    gov_revenue_recycling: float = 0.0
+    # "fixed", "savings_driven" (follows lagged savings) or "accelerator" (follows lagged GDP).
     investment_closure: str = "fixed"
-    # Partial-adjustment speed for the Keynesian closure (0 < alpha <= 1), 1.0 being instant.
+    # Savings behind savings_driven: "household" or "national" (foreign savings fixed).
+    investment_savings_scope: str = "household"
+    # Elasticity of investment to lagged GDP under the accelerator closure.
+    investment_accelerator: float = 1.0
+    # Partial-adjustment speed of the endogenous closures (0 < alpha <= 1), 1.0 being instant.
     investment_adj_speed: float = 1.0
-    # EMA weight on the savings signal before computing inv_scale (0 < w <= 1), 1.0 no smoothing.
+    # EMA weight on the closure's signal before computing inv_scale (0 < w <= 1), 1.0 no smoothing.
     investment_savings_ema: float = 1.0
-    # Per-period growth cap on inv_scale (None = uncapped), preventing runaway compounding.
+    # Per-period cap on the rise of inv_scale, as a share of base-year investment (None = uncapped).
     investment_scale_growth_cap: float | None = None
 
     # KLEMS structure, active only when prod_function="klems", defaults being the sourced centrals.
@@ -186,6 +203,13 @@ class ModelConfig:
             )
         if self.n_regions < 1:
             raise ValueError(f"n_regions must be >= 1; got {self.n_regions}")
+        if self.row_region is not None and (
+            isinstance(self.row_region, (bool, np.bool_))
+            or not isinstance(self.row_region, (str, int, np.integer))
+        ):
+            raise ValueError(
+                f"row_region must be 'auto', a region label, a region index or None; got {self.row_region!r}"
+            )
         if isinstance(self.benefits, np.ndarray) and len(self.benefits) != self.n_regions:
             raise ValueError(
                 f"benefits array length ({len(self.benefits)}) must equal n_regions ({self.n_regions})"
@@ -200,10 +224,45 @@ class ModelConfig:
             raise ValueError(
                 f"gov_income_elasticity must be a scalar numeric value; got {self.gov_income_elasticity!r}"
             )
+        if self.investment_closure in INVESTMENT_CLOSURE_ALIASES:
+            _new = INVESTMENT_CLOSURE_ALIASES[self.investment_closure]
+            warnings.warn(
+                f"investment_closure={self.investment_closure!r} is renamed {_new!r}.",
+                FutureWarning, stacklevel=3,
+            )
+            self.investment_closure = _new
         if self.investment_closure not in INVESTMENT_CLOSURE_MODES:
             raise ValueError(
                 f"investment_closure must be one of {INVESTMENT_CLOSURE_MODES}; "
                 f"got {self.investment_closure!r}"
+            )
+        if self.essential_forward_linkage not in ESSENTIAL_FORWARD_LINKAGES:
+            raise ValueError(
+                f"essential_forward_linkage must be one of {ESSENTIAL_FORWARD_LINKAGES}; "
+                f"got {self.essential_forward_linkage!r}"
+            )
+        if self.investment_savings_scope not in INVESTMENT_SAVINGS_SCOPES:
+            raise ValueError(
+                f"investment_savings_scope must be one of {INVESTMENT_SAVINGS_SCOPES}; "
+                f"got {self.investment_savings_scope!r}"
+            )
+        if self.household_rate_mode not in HOUSEHOLD_RATE_MODES:
+            raise ValueError(
+                f"household_rate_mode must be one of {HOUSEHOLD_RATE_MODES}; "
+                f"got {self.household_rate_mode!r}"
+            )
+        try:
+            _acc = float(self.investment_accelerator)
+            _rec = float(self.gov_revenue_recycling)
+        except (TypeError, ValueError):
+            raise ValueError("investment_accelerator and gov_revenue_recycling must be scalars")
+        if not (np.isfinite(_acc) and _acc >= 0):
+            raise ValueError(
+                f"investment_accelerator must be finite and non-negative; got {self.investment_accelerator}"
+            )
+        if not (0.0 <= _rec <= 1.0):
+            raise ValueError(
+                f"gov_revenue_recycling must be in [0, 1]; got {self.gov_revenue_recycling}"
             )
         _adj = float(self.investment_adj_speed)
         if not (0 < _adj <= 1.0):

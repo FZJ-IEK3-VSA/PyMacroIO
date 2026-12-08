@@ -930,6 +930,8 @@ def _write_table(acc: _Accounts, out: dict, F: np.ndarray, Z: np.ndarray, imp: n
     out["Z0"] = np.array(Z, dtype=np.float64)
     out["imp0"], out["l0"], out["cap0"] = np.array(imp), np.array(l), np.array(cap)
     out["tax0"], out["profits0"] = np.array(tax), np.array(prof)
+    if "x0" in acc.data:  # an optional x0 is rewritten to the new gross output, never left stale
+        out["x0"] = out["Z0"].sum(axis=1) + np.asarray(F, dtype=np.float64).sum(axis=(0, 2))
     if "l0_by_skill" in acc.data:
         base = np.asarray(acc.data["l0_by_skill"], dtype=np.float64)
         out["l0_by_skill"] = base * _safe_div(out["l0"], acc.l0)[np.newaxis, :]
@@ -1148,14 +1150,16 @@ def _diagnose(acc, tech, resolved, model_new, mode, s, w, L, it, res, x_new, new
     if moved:
         warns.append("final-demand ratios to GDP changed by more than a factor 2: " + ", ".join(moved)
                      + "; consider FinalDemandTarget or hold_final_demand_ratios")
-    if np.any(household["income_wedge_base"] > 0):
+    _m = acc.model
+    _funds = (1.0 - _m.c_other_coef_r) * (1.0 - _m._bench_tax_rate_r) * _m._base_production_income_r
+    if np.any(_funds < _m.base_consumption_total_r * (1.0 - 1e-12)):
         warns.append("a region's base household income is below its consumption (income wedge > 0)")
     if getattr(acc.cfg, "savings_rate_by_skill", None) is not None and "l0_by_skill" in acc.data:
         warns.append("savings_rate_by_skill is set: savings rates follow the skill mix and may change")
     if resolved.dropped:
         warns.append("conditions that hold identically were dropped: " + ", ".join(resolved.dropped))
-    rewritten = set(FD_KEYS) | {"Z0", "l0", "cap0", "tax0", "imp0", "profits0", "l0_by_skill",
-                                "sector_labels", "region_map", "region_labels"}
+    rewritten = set(FD_KEYS) | {"Z0", "x0", "l0", "cap0", "tax0", "imp0", "profits0", "l0_by_skill",
+                                "sector_labels", "sector_names", "region_map", "region_labels"}
     unscaled = [key for key in acc.data if key not in rewritten]
     stale = []
     if "consumer_taxes_total" in acc.data and np.any(np.asarray(acc.data["consumer_taxes_total"]) != 0):

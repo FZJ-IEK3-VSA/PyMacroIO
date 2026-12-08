@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import pickle
 from pathlib import Path
+from collections.abc import Mapping
 from typing import Any
 
 import numpy as np
@@ -21,9 +22,11 @@ from .constants import (
     CAPACITY_MAX_SCALE,
     CONSUMPTION_FLOOR_RATIO,
     CONSUMPTION_FLOOR_LABOUR_RATIO,
+    ESSENTIAL_FORWARD_LINKAGES,
     ESSENTIAL_INPUT_THRESHOLD,
-    ROW_IDENTITY_ATOL,
-    VA_IDENTITY_TOLERANCE,
+    MONEY_FLOOR_REL,
+    GOV_LOOP_OVERSHOOT_GAIN,
+    VA_IDENTITY_RTOL,
     GAMMA_HIRE_MIN,
     GAMMA_HIRE_MAX,
     GAMMA_FIRE_MIN,
@@ -79,8 +82,11 @@ def estimate_essential_inputs_from_io_data(
     value_threshold: float = 0.05,
     top_n: int = 3,
     x0: np.ndarray | None = None,
+    forward: str = "ghosh",
 ) -> np.ndarray:
-    """Estimate a 0/1 essential-input matrix from A for leontief.adapted."""
+    """Estimate a 0/1 essential-input matrix from A; forward linkage "ghosh" or "leontief"."""
+    if forward not in ESSENTIAL_FORWARD_LINKAGES:
+        raise ValueError(f"forward must be one of {ESSENTIAL_FORWARD_LINKAGES}; got {forward!r}")
     N = A_matrix.shape[0]
     A_essential = np.zeros_like(A_matrix)
 
@@ -127,8 +133,11 @@ def estimate_essential_inputs_from_io_data(
             I = np.eye(N)
             L = np.linalg.inv(I - A_matrix)
             norm_backward = _norm_linkage(L[active].sum(axis=0), active)
-            forward       = _ghosh_forward(L, x0, active)
-            norm_forward  = _norm_linkage(forward, active)
+            if forward == "ghosh":
+                fwd = _ghosh_forward(L, x0, active)
+            else:
+                fwd = np.where(active, L[:, active].sum(axis=1), 0.0)
+            norm_forward  = _norm_linkage(fwd, active)
             combined      = np.outer(norm_forward, norm_backward)
             # Gate on coefficient share too, else trace coefficients turn essential in dense MRIO.
             A_essential   = ((combined > 1.0) & (A_matrix > COMBINED_COEF_THRESHOLD)).astype(int)
@@ -222,6 +231,31 @@ class ConvergenceAbort(Exception):
 
 
 # Core model
+class _LabelIndex(dict):
+    """Sector label -> index. A label carried by several sectors selects none of them."""
+
+    def __init__(self, labels: list) -> None:
+        super().__init__()
+        self.repeated = {lbl for lbl in labels if labels.count(lbl) > 1}
+        for idx, lbl in enumerate(labels):
+            if lbl not in self.repeated:
+                self[lbl] = idx
+
+    def _reject_repeated(self, key) -> None:
+        if isinstance(key, str) and key in self.repeated:
+            raise ValueError(
+                f"Sector label {key!r} is carried by several sectors and selects none of them."
+            )
+
+    def __contains__(self, key) -> bool:
+        self._reject_repeated(key)
+        return super().__contains__(key)
+
+    def __missing__(self, key):
+        self._reject_repeated(key)
+        raise KeyError(key)
+
+
 class InputOutputModel:
     """Dynamic disequilibrium input-output model, single- or multi-region."""
 
@@ -278,7 +312,11 @@ class InputOutputModel:
             else config.household_closure_mode[0]
         )
         self.gov_income_elasticity = config.gov_income_elasticity
+        self.gov_revenue_recycling = float(config.gov_revenue_recycling)
         self.investment_closure = config.investment_closure
+        self.investment_savings_scope = config.investment_savings_scope
+        self.investment_accelerator = float(config.investment_accelerator)
+        self.household_rate_mode = config.household_rate_mode
         self.investment_adj_speed = float(config.investment_adj_speed)
         self.investment_savings_ema = float(config.investment_savings_ema)
         self.investment_scale_growth_cap = config.investment_scale_growth_cap
@@ -347,7 +385,8 @@ class InputOutputModel:
     def _estimate_essential_inputs(self, A_matrix: np.ndarray) -> np.ndarray:
         """Estimate A_essential for leontief.adapted, refusing an empty result."""
         A_essential = estimate_essential_inputs_from_io_data(
-            A_matrix, method="combined_linkage", x0=self.x0
+            A_matrix, method="combined_linkage", x0=self.x0,
+            forward=self.config.essential_forward_linkage,
         )
         if not A_essential.any():
             raise ValueError("leontief.adapted: no input was classified as essential.")
@@ -392,6 +431,9 @@ class InputOutputModel:
             return arr.astype(np.float64)
         raise ValueError(f"{name} length ({arr.size}) does not match N ({self.N})")
 
+    # Floor on money amounts, rescaled to the table's units once gross output is known.
+    _money_floor: float = 1e-9
+
     # Household helpers
     def _validate_savings_rate_value(self, savings_rate: float) -> float:
         rate = float(savings_rate)
@@ -416,7 +458,7 @@ class InputOutputModel:
         total_spending = float(consumption_total) + self._extra_household_expenditure(
             consumption_total, c_other_coef=c_other_coef
         )
-        disposable_income = max(float(household_income), 1e-9)
+        disposable_income = max(float(household_income), self._money_floor)
         implied_rate = 1 - total_spending / disposable_income
         return self._validate_savings_rate_value(np.clip(implied_rate, 0.0, 1.0 - 1e-9))
 
@@ -426,7 +468,7 @@ class InputOutputModel:
             self.benefits * baseline_labour_income
             + (1 - self.benefits) * float(labour_income_total)
         )
-        return max(adjusted_labour_income + float(profit_income_total), 1e-9)
+        return max(adjusted_labour_income + float(profit_income_total), self._money_floor)
 
     def _household_income_r(
         self, r: int, labour_income_total: float, profit_income_total: float
@@ -434,7 +476,7 @@ class InputOutputModel:
         beta     = self.benefits_r[r]
         baseline = float(np.sum(self.l0[self.region_sector_indices[r]]))
         adjusted = beta * baseline + (1 - beta) * float(labour_income_total)
-        return max(adjusted + float(profit_income_total), 1e-9)
+        return max(adjusted + float(profit_income_total), self._money_floor)
 
     def _household_income_signal_for_period_r(
         self, r: int, household_income_prev: float, xit: float
@@ -443,10 +485,10 @@ class InputOutputModel:
         if hcm == "scarred":
             # Wedge offsets the calibration-floor gap so scarring fires only on real income drops.
             wedge = float(self._baseline_income_wedge_r[r])
-            return max(float(household_income_prev) + wedge, 1e-9)
+            return max(float(household_income_prev) + wedge, self._money_floor)
         if hcm == "frozen":
-            return max(self.base_household_income_r[r], 1e-9)
-        return max(self.base_household_income_r[r] * float(xit), 1e-9)  # return_to_base
+            return max(self.base_household_income_r[r], self._money_floor)
+        return max(self.base_household_income_r[r] * float(xit), self._money_floor)  # return_to_base
     def _household_consumption_capacity(
         self,
         household_income: float,
@@ -456,16 +498,16 @@ class InputOutputModel:
     ) -> float:
         rate = self.savings_rate if savings_rate is None else self._validate_savings_rate_value(savings_rate)
         coc  = self.c_other_coef if c_other_coef is None else float(c_other_coef)
-        available = max(float(household_income) + float(household_wealth), 1e-9)
+        available = max(float(household_income) + float(household_wealth), self._money_floor)
         total_spending = (1 - rate) * available
-        return max((1 - coc) * total_spending, 1e-9)
+        return max((1 - coc) * total_spending, self._money_floor)
 
     def _household_income_signal_for_period(
         self, household_income_prev: float, xit: float
     ) -> float:
         if self.household_closure_mode == "scarred":
-            return max(float(household_income_prev), 1e-9)
-        return max(self.base_household_income * float(xit), 1e-9)
+            return max(float(household_income_prev), self._money_floor)
+        return max(self.base_household_income * float(xit), self._money_floor)
 
     def _set_household_baseline(self, cons_vec_template: np.ndarray) -> None:
         """Initialise household shares, baseline income, and baseline consumption."""
@@ -486,12 +528,15 @@ class InputOutputModel:
                 self.base_consumption_total, self.base_household_income
             )
         else:
-            self.savings_rate = self._validate_savings_rate_value(self.config.savings_rate)
+            # Aggregate inspection attribute; regions use their own entry (savings_rate_r).
+            self.savings_rate = self._validate_savings_rate_value(
+                float(np.atleast_1d(self.config.savings_rate)[0])
+            )
         self.base_consumption_total = float(np.sum(self.c0))
         self.theta_ = np.repeat(
             self.household_consumption_shares[:, np.newaxis], self.TT, axis=1
         )
-        self.mpc = self.base_consumption_total / max(self.base_household_income, 1e-9)
+        self.mpc = self.base_consumption_total / max(self.base_household_income, self._money_floor)
         self.base_household_savings = (
             self.base_household_income
             - self.base_consumption_total
@@ -506,7 +551,7 @@ class InputOutputModel:
         self.subsistence_shares = sub_shares
         self.gamma_      = sub_shares * self.c0
         self.Gamma_total = float(self.gamma_.sum())
-        supernumerary    = max(self.base_consumption_total - self.Gamma_total, 1e-9)
+        supernumerary    = max(self.base_consumption_total - self.Gamma_total, self._money_floor)
         self.beta_       = (self.c0 - self.gamma_) / supernumerary
         self.les_active  = bool(np.any(self.gamma_ > 0))
 
@@ -517,8 +562,12 @@ class InputOutputModel:
         self.base_consumption_total_r      = np.zeros(R)
         self.household_consumption_shares_r = [None] * R
         self.base_household_income_r       = np.zeros(R)
-        # bhi - bhi_production; added to actual income in the scarred signal.
+        # Autonomous income: base income less production-side income, added to the scarred signal.
         self._baseline_income_wedge_r      = np.zeros(R)
+        self._base_production_income_r     = np.zeros(R)
+        # Tax and savings rates that hold in the base year (see household_rate_mode).
+        self._bench_tax_rate_r             = np.zeros(R)
+        self._bench_savings_rate_r         = np.zeros(R)
         self.savings_rate_r                = np.zeros(R)
         self.theta_r                       = [None] * R
         self.mpc_r                         = np.zeros(R)
@@ -539,41 +588,152 @@ class InputOutputModel:
 
             labour_r  = float(np.sum(self.l0[J_r]))
             profits_r = float(np.sum(self.profits0[J_r]))
-            bhi_production = self._household_income_r(r, labour_r, profits_r)
-            coc_r  = float(self.c_other_coef_r[r])
-            bhi_min = bct / max(1.0 - coc_r, 1e-9)
-            bhi     = max(bhi_production, bhi_min)
-            if bhi > bhi_production and bhi_production > 0:
-                logger.debug(
-                    "Region %d (%s): production income %.1f < consumption %.1f / "
-                    "(1-%.2f) = %.1f; base_household_income_r floored to %.1f.",
-                    r,
-                    self.region_labels[r] if hasattr(self, "region_labels") else r,
-                    bhi_production, bct, coc_r, bhi_min, bhi,
-                )
-            self.base_household_income_r[r] = bhi
-            self._baseline_income_wedge_r[r] = max(bhi - bhi_production, 0.0)
+            self._base_production_income_r[r] = self._household_income_r(r, labour_r, profits_r)
 
-            if self.config.savings_rate is None:
-                sr = self._infer_base_savings_rate(bct, bhi, c_other_coef=coc_r)
-            else:
-                sr = self._validate_savings_rate_value(
-                    float(np.atleast_1d(self.config.savings_rate)[0])
-                )
+            # Savings rate set by the user (None when it is to be inferred from the base year).
+            sr_set = None
+            if self.config.savings_rate is not None:
+                _rates = np.atleast_1d(np.asarray(self.config.savings_rate, dtype=float))
+                if _rates.size not in (1, self.n_regions):
+                    raise ValueError(
+                        f"savings_rate must be a scalar or one value per region "
+                        f"({self.n_regions}); got {_rates.size} values."
+                    )
+                sr_set = self._validate_savings_rate_value(float(_rates[r if _rates.size > 1 else 0]))
             if self.config.savings_rate_by_skill is not None and self.l0_by_skill is not None:
                 sr_sk = np.asarray(self.config.savings_rate_by_skill, dtype=float)
                 l0_r  = self.l0_by_skill[:, J_r].sum(axis=1)           # (3,)
                 phi_r = l0_r / l0_r.sum() if l0_r.sum() > 0 else np.full(3, 1.0 / 3.0)
-                sr    = float(np.clip(1.0 - np.dot(1.0 - sr_sk, phi_r), 0.0, 0.999))
-            self.savings_rate_r[r] = sr
+                sr_set = float(np.clip(1.0 - np.dot(1.0 - sr_sk, phi_r), 0.0, 0.999))
+
+            benchmark = self.household_rate_mode == "benchmark"
+            self._calibrate_household_benchmark_r(
+                r, savings_rate=sr_set if benchmark else None,
+                tax_rate=float(self.income_tax_rate_r[r]) if benchmark else 0.0,
+            )
+            self.savings_rate_r[r] = (
+                self._bench_savings_rate_r[r] if sr_set is None else sr_set
+            )
+            bhi = self.base_household_income_r[r]
             shares_r = self.household_consumption_shares_r[r]
             self.theta_r[r] = np.tile(shares_r[:, np.newaxis], (1, self.TT))
-            self.mpc_r[r]   = bct / max(bhi, 1e-9)
+            self.mpc_r[r]   = bct / max(bhi, self._money_floor)
 
             gamma_r_vec     = self.subsistence_shares * c_r
-            supernumerary_r = max(bct - float(gamma_r_vec.sum()), 1e-9)
+            supernumerary_r = max(bct - float(gamma_r_vec.sum()), self._money_floor)
             self.gamma_r[r] = gamma_r_vec
             self.beta_r[r]  = (c_r - gamma_r_vec) / supernumerary_r
+
+    def _calibrate_household_benchmark_r(
+        self, r: int, savings_rate: float | None, tax_rate: float
+    ) -> None:
+        """Set region r's base and autonomous income so the base year is replicated."""
+        bct   = float(self.base_consumption_total_r[r])
+        y_prd = float(self._base_production_income_r[r])
+        keep  = max((1.0 - float(self.c_other_coef_r[r])) * (1.0 - float(tax_rate)), 1e-9)
+        if savings_rate is None:
+            bhi = max(y_prd, bct / keep)
+            sr = self._infer_base_savings_rate(
+                bct, (1.0 - float(tax_rate)) * bhi, c_other_coef=float(self.c_other_coef_r[r])
+            )
+        else:
+            sr  = self._validate_savings_rate_value(savings_rate)
+            bhi = bct / (keep * (1.0 - sr)) if bct > 0 else y_prd
+        self.base_household_income_r[r]  = bhi
+        self._baseline_income_wedge_r[r] = bhi - y_prd
+        self._bench_tax_rate_r[r]        = float(tax_rate)
+        self._bench_savings_rate_r[r]    = sr
+
+    def _household_accounts_r(
+        self, production_income_r_t: np.ndarray, base_year: bool = False
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Return (R,) income tax and disposable income; base_year uses the base-year tax rate."""
+        total = np.asarray(production_income_r_t, dtype=float) + self._baseline_income_wedge_r
+        tax = (self._bench_tax_rate_r if base_year else self.income_tax_rate_r) * total
+        return tax, total - tax
+
+    def _national_savings(
+        self, gdp: float, consumption_r: np.ndarray, government: float
+    ) -> float:
+        """GDP less household absorption (consumption and other outlays) and government spending."""
+        absorbed = float(np.sum(np.asarray(consumption_r, dtype=float) / (1.0 - self.c_other_coef_r)))
+        return float(gdp) - absorbed - float(government)
+
+    def _demand_feedback(self) -> dict:
+        """Static response of demand to output around the base year, by channel."""
+        N = self.N
+        per_unit = lambda v: np.divide(v, self.x0, out=np.zeros(N), where=self.x0 > 0)
+        lab, prof = per_unit(self.l0), per_unit(self.profits0)
+        base = np.array(self.A, dtype=float)
+        income_rows = np.zeros((self.n_regions, N))
+        spend = np.zeros(self.n_regions)
+        for r, J in enumerate(self.region_sector_indices):
+            income_rows[r, J] = (1.0 - self.benefits_r[r]) * lab[J] + prof[J]
+            if self.household_closure_mode_r[r] == "scarred":
+                spend[r] = (1.0 - self.savings_rate_r[r]) * (1.0 - self.income_tax_rate_r[r])
+                # A change in the budget is spent in marginal shares under LES.
+                share = self.beta_r[r] if self.les_active else self.household_consumption_shares_r[r]
+                base += np.outer(share, (1.0 - self.c_other_coef_r[r]) * spend[r] * income_rows[r])
+        gov_total = float(np.sum(self.gov_agg_base))
+        gov_row = np.zeros(N)
+        gov_mix = np.zeros(N)
+        if gov_total > 0:
+            gov_mix = self.gov_agg_base / gov_total
+            if self.gov_income_elasticity != 0.0 and self.base_gov_income_total > 0:
+                gov_row += (
+                    self.gov_income_elasticity * gov_total / self.base_gov_income_total
+                ) * income_rows.sum(axis=0)
+            if self.gov_revenue_recycling != 0.0:
+                gov_row += self.gov_revenue_recycling * (self.income_tax_rate_r @ income_rows)
+        inv_total = float(np.sum(self.inv_agg_base))
+        value_added = 1.0 - self.A.sum(axis=0) - self.imp_share
+        scale_row = np.zeros(N)
+        if inv_total > 0 and self.investment_closure == "accelerator":
+            gdp0 = float(value_added @ self.x0)
+            if gdp0 > 0:
+                scale_row = self.investment_accelerator * value_added / gdp0
+        elif inv_total > 0 and self.investment_closure == "savings_driven":
+            if self.investment_savings_scope == "national":
+                scale_row = (value_added - spend @ income_rows - gov_row) / inv_total
+            else:
+                scale_row = (((1.0 - self.income_tax_rate_r) - spend) @ income_rows) / inv_total
+        return {"base": base, "gov_mix": gov_mix, "gov_row": gov_row,
+                "inv_base": np.array(self.inv_agg_base, dtype=float), "scale_row": scale_row}
+
+    def demand_feedback_gain(self) -> float:
+        """Dominant eigenvalue of the static demand response; below one the base year is stable."""
+        # Covers reinforcing feedback; offsetting feedback acts with a lag and can overshoot.
+        f = self._demand_feedback()
+        total = f["base"] + np.outer(f["gov_mix"], f["gov_row"]) + np.outer(f["inv_base"], f["scale_row"])
+        return float(np.max(np.linalg.eigvals(total).real))
+
+    def government_loop_gain(self) -> float:
+        """Static gain of the government spending rule; negative for a countercyclical rule."""
+        f = self._demand_feedback()
+        if not np.any(f["gov_row"]):
+            return 0.0
+        if float(np.max(np.linalg.eigvals(f["base"]).real)) >= 1.0:
+            return float("inf")
+        return float(f["gov_row"] @ np.linalg.solve(np.eye(self.N) - f["base"], f["gov_mix"]))
+
+    def investment_loop_gain(self) -> float:
+        """Static gain of the investment closure; at or above one a shock is not reversed."""
+        f = self._demand_feedback()
+        if not np.any(f["scale_row"]):
+            return 0.0
+        closed = f["base"] + np.outer(f["gov_mix"], f["gov_row"])
+        if float(np.max(np.linalg.eigvals(closed).real)) >= 1.0:
+            return float("inf")
+        return float(f["scale_row"] @ np.linalg.solve(np.eye(self.N) - closed, f["inv_base"]))
+
+    def _set_closure_references(self) -> None:
+        """Base-year levels the government and investment closures measure changes against."""
+        bhi = self.base_household_income_r
+        self.base_gov_income_total = max(float(np.sum(self._base_production_income_r)), self._money_floor)
+        self.base_tax_revenue_total = float(np.sum(self._bench_tax_rate_r * bhi))
+        self.base_savings_total = float(np.sum(self.savings_s_regional(
+            (1.0 - self._bench_tax_rate_r) * bhi, self.base_consumption_total_r,
+        )))
 
     def _refresh_household_scalars(self) -> None:
         """Recompute derived household scalars after savings_rate is patched externally."""
@@ -582,7 +742,7 @@ class InputOutputModel:
             * (1.0 - self.c_other_coef)
             * self.base_household_income
         )
-        self.mpc = implied / max(self.base_household_income, 1e-9)
+        self.mpc = implied / max(self.base_household_income, self._money_floor)
         self.base_household_savings = (
             self.base_household_income
             - implied
@@ -593,9 +753,15 @@ class InputOutputModel:
         """Recompute region r's derived scalars after savings_rate_r or c_other_coef_r changes."""
         sr  = float(self.savings_rate_r[r])
         coc = float(self.c_other_coef_r[r])
+        if self.household_rate_mode == "benchmark":
+            # The patched rate holds in the base year, so autonomous income is recalibrated.
+            self._calibrate_household_benchmark_r(
+                r, savings_rate=sr, tax_rate=float(self.income_tax_rate_r[r])
+            )
         bhi = self.base_household_income_r[r]
-        implied = (1.0 - sr) * (1.0 - coc) * bhi
-        self.mpc_r[r] = implied / max(bhi, 1e-9)
+        implied = (1.0 - sr) * (1.0 - coc) * (1.0 - float(self._bench_tax_rate_r[r])) * bhi
+        self.mpc_r[r] = implied / max(bhi, self._money_floor)
+        self._set_closure_references()
         if r == 0:
             self.savings_rate = sr
             self._refresh_household_scalars()
@@ -685,13 +851,104 @@ class InputOutputModel:
             )
 
         col_sums = np.sum(self.A, axis=0)
-        if np.any(col_sums >= 1.0 + 1e-6):
+        if np.any(col_sums >= 1.0 + 1e-9):
             worst = int(np.argmax(col_sums))
             raise ValueError(
                 f"Column viability violated: A column sums must be < 1. "
-                f"Max col sum = {col_sums[worst]:.6f} at sector {worst} "
+                f"Max col sum = {col_sums[worst]:.12f} at sector {worst} "
                 f"({self.sector_labels[worst] if worst < len(self.sector_labels) else worst})"
             )
+        # Only a column summing to (almost) one can make I - A singular.
+        if np.any(col_sums >= 1.0 - 1e-9):
+            with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+                cond = float(np.linalg.cond(np.eye(self.N) - self.A))
+            if not np.isfinite(cond) or cond > 1e12:
+                logger.warning(
+                    "I - A is ill-conditioned (%.3g); the Leontief inverse is unreliable.", cond
+                )
+
+    @staticmethod
+    def _check_relative_identity(
+        residual: np.ndarray, x0: np.ndarray, prefix: str, detail: str
+    ) -> None:
+        """Raise if max |residual| exceeds VA_IDENTITY_RTOL times mean positive gross output."""
+        positive = x0[x0 > 0]
+        scale = float(np.mean(positive)) if positive.size else 0.0
+        max_diff = float(np.max(np.abs(residual))) if residual.size else 0.0
+        if not max_diff <= VA_IDENTITY_RTOL * scale:
+            worst = int(np.argmax(np.abs(residual)))
+            raise ValueError(
+                f"{prefix}: max |{detail}| = {max_diff:.6g} at sector {worst}, above "
+                f"{VA_IDENTITY_RTOL:g} x mean positive gross output ({scale:.6g})"
+            )
+
+    def _validate_region_map(self, region_map: np.ndarray, source: str) -> None:
+        """Check region_map has length N and values exactly {0, ..., R-1}."""
+        if region_map.ndim != 1 or len(region_map) != self.N:
+            raise ValueError(
+                f"{source} has shape {region_map.shape}; expected ({self.N},), one region per sector"
+            )
+        actual = set(int(r) for r in region_map)
+        R = max(actual) + 1 if actual else 1
+        if actual != set(range(R)):
+            missing = sorted(set(range(R)) - actual)
+            raise ValueError(
+                f"{source} values must be exactly {{0, ..., R-1}}; got {sorted(actual)}"
+                + (f" (missing {missing})" if missing else "")
+            )
+
+    def _validate_region_labels(self, labels: list, source: str) -> None:
+        """Check region labels number n_regions and are unique."""
+        if len(labels) != self.n_regions:
+            raise ValueError(
+                f"{source} has {len(labels)} entries; expected {self.n_regions}, one per region "
+                f"in region_map"
+            )
+        names = [str(lbl) for lbl in labels]
+        if len(set(names)) != len(names):
+            dup = sorted({lbl for lbl in names if names.count(lbl) > 1})
+            raise ValueError(f"{source} must be unique; duplicated: {dup}")
+
+    def _final_demand_matrix(self, data: dict, key: str) -> np.ndarray:
+        """Return final-demand array `key` as (N, R); (N,) is accepted only when R == 1."""
+        v = np.asarray(data[key], dtype=np.float64)
+        N, R = self.N, self.n_regions
+        if v.shape == (N, R):
+            return v
+        if R == 1 and v.shape == (N,):
+            return v[:, np.newaxis]
+        raise ValueError(
+            f"invalid final-demand shape: {key} has shape {v.shape}, expected ({N}, {R})"
+            + (f" or ({N},)" if R == 1 else f" for {R} regions")
+        )
+
+    def _load_sector_names(self, names) -> list:
+        """Descriptive sector names; each also selects its sector wherever a label is accepted."""
+        labels = self.sector_labels
+        if names is None:
+            return list(labels)
+        if isinstance(names, Mapping):
+            unknown = [k for k in names if k not in self.label_to_index]
+            if unknown:
+                raise ValueError(f"sector_names has keys that are not sector labels: {unknown[:5]}")
+            names = [names.get(lbl, lbl) for lbl in labels]
+        names = list(names)
+        if len(names) != self.N:
+            raise ValueError(f"sector_names must have one entry per sector ({self.N}); got {len(names)}.")
+        if not all(isinstance(n, str) and n.strip() for n in names):
+            raise ValueError("sector_names must be non-empty strings.")
+        if len(set(names)) != self.N:
+            dup = sorted({n for n in names if names.count(n) > 1})
+            raise ValueError(f"sector_names must be distinct; repeated: {dup[:5]}")
+        for idx, name in enumerate(names):
+            other = self.label_to_index.get(name)
+            if other is not None and other != idx:
+                raise ValueError(
+                    f"sector_names[{idx}]={name!r} is the label of a different sector "
+                    f"(index {other})."
+                )
+            self.label_to_index[name] = idx
+        return names
 
     # Data initialisation
     def _initialize_data(self) -> None:
@@ -701,12 +958,18 @@ class InputOutputModel:
         else:
             data = self._load_data_dict(Path(self.config.data_path))
             self._raw_data = data   # cache for downstream reuse (e.g. MC loops)
-        self.sector_labels  = data["sector_labels"]
-        self.label_to_index = {label: idx for idx, label in enumerate(self.sector_labels)}
+        self.sector_labels  = list(data["sector_labels"])
+        self.label_to_index = _LabelIndex(self.sector_labels)
         self.Z0 = np.asarray(data["Z0"], dtype=np.float64)
         if self.Z0.ndim != 2 or self.Z0.shape[0] != self.Z0.shape[1]:
             raise ValueError(f"Z matrix must be square. Got shape {self.Z0.shape}")
         self.N = self.Z0.shape[0]
+        if len(self.sector_labels) != self.N:
+            raise ValueError(
+                f"sector_labels must have one entry per row of Z0 ({self.N}); "
+                f"got {len(self.sector_labels)}."
+            )
+        self.sector_names = self._load_sector_names(data.get("sector_names"))
         self.tau        = self._expand_sector_parameter(self.tau,        DEFAULT_TAU,        "tau")
         self.gamma_hire = self._expand_sector_parameter(self.gamma_hire, DEFAULT_GAMMA_HIRE, "gamma_hire")
         self.gamma_fire = self._expand_sector_parameter(self.gamma_fire, DEFAULT_GAMMA_FIRE, "gamma_fire")
@@ -743,6 +1006,9 @@ class InputOutputModel:
             region_map = np.asarray(self.config.region_map, dtype=np.int32)
         else:
             region_map = np.zeros(self.Z0.shape[0], dtype=np.int32)
+        self._validate_region_map(
+            region_map, "region_map" if _region_map_raw is not None else "config.region_map"
+        )
 
         n_regions_from_map = int(region_map.max()) + 1 if len(region_map) > 0 else 1
         if self.config.n_regions != 1 and n_regions_from_map != self.config.n_regions:
@@ -759,6 +1025,9 @@ class InputOutputModel:
             self.region_labels = list(self.config.region_labels)
         else:
             self.region_labels = [f"Region{r}" for r in range(self.n_regions)]
+        self._validate_region_labels(
+            self.region_labels, "region_labels" if _rl_raw is not None else "config.region_labels"
+        )
 
         self.region_map = region_map
         self.region_sector_indices = [
@@ -770,15 +1039,17 @@ class InputOutputModel:
         _reg_sizes = np.array([len(j) for j in self.region_sector_indices], dtype=np.int64)
         self._reg_starts = np.concatenate([[0], np.cumsum(_reg_sizes)[:-1]]).astype(np.int64)
 
-        # RoW region: label matching 'RoW' (case-insensitive), else last region.
+        # RoW region from config.row_region; "auto" = label 'RoW', else the last region.
         self.row_region_idx: int | None = None
+        self._row_region_fallback_ = False
+        self._row_fallback_warned_ = False
         if self.n_regions > 1:
-            for _idx, _lbl in enumerate(self.region_labels):
-                if str(_lbl).lower() == "row":
-                    self.row_region_idx = _idx
-                    break
-            if self.row_region_idx is None:
-                self.row_region_idx = self.n_regions - 1
+            self.row_region_idx = self._resolve_row_region(self.config.row_region)
+        elif self.config.row_region not in ("auto", None):
+            raise ValueError(
+                f"row_region={self.config.row_region!r} needs more than one region; "
+                "the data has a single region."
+            )
 
         # Map each sector to its RoW counterpart by bare label; -1 if no match.
         self.good_to_row_idx: np.ndarray = np.full(self.N, -1, dtype=np.int64)
@@ -814,14 +1085,11 @@ class InputOutputModel:
         else:
             self.household_closure_mode_r = list(self.config.household_closure_mode)
 
-        def _ensure_2d(v: np.ndarray) -> np.ndarray:
-            return v[:, np.newaxis] if v.ndim == 1 else v
-
-        cons_vec  = _ensure_2d(np.asarray(data["cons_vec"],  dtype=np.float64))
-        gov_vec   = _ensure_2d(np.asarray(data["gov_vec"],   dtype=np.float64))
-        inv_vec   = _ensure_2d(np.asarray(data["inv_vec"],   dtype=np.float64))
-        invnt_vec = _ensure_2d(np.asarray(data["invnt_vec"], dtype=np.float64))
-        exp_vec   = _ensure_2d(np.asarray(data["exp_vec"],   dtype=np.float64))
+        cons_vec  = self._final_demand_matrix(data, "cons_vec")
+        gov_vec   = self._final_demand_matrix(data, "gov_vec")
+        inv_vec   = self._final_demand_matrix(data, "inv_vec")
+        invnt_vec = self._final_demand_matrix(data, "invnt_vec")
+        exp_vec   = self._final_demand_matrix(data, "exp_vec")
 
         self.cons_vec_r  = cons_vec
         self.gov_vec_r   = gov_vec
@@ -838,6 +1106,9 @@ class InputOutputModel:
         f_total              = cons_agg + gov_agg + inv_agg + invnt_agg + exp_agg
         intermediate_outputs = np.sum(self.Z0, axis=1)
         self.x0 = intermediate_outputs + f_total
+        _active = self.x0[self.x0 > 0]
+        if _active.size:
+            self._money_floor = MONEY_FLOOR_REL * float(_active.mean())
 
         with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
             self.A = np.divide(
@@ -847,11 +1118,14 @@ class InputOutputModel:
                 where=self.x0[np.newaxis, :] != 0,
             )
 
-        row_identity_check = np.sum(self.Z0, axis=1) + f_total
-        if not np.allclose(self.x0, row_identity_check, atol=ROW_IDENTITY_ATOL):
-            max_diff = np.max(np.abs(self.x0 - row_identity_check))
-            raise ValueError(
-                f"Row IO identity violation. Max diff: {max_diff:.10f}"
+        # x0 is defined by the row identity; a supplied x0 is only checked against it.
+        if "x0" in data:
+            x0_data = np.asarray(data["x0"], dtype=np.float64)
+            if x0_data.shape != (self.N,):
+                raise ValueError(f"x0 has shape {x0_data.shape}; expected ({self.N},)")
+            self._check_relative_identity(
+                x0_data - self.x0, self.x0, "Row IO identity violation",
+                "x0 - (row sums of Z0 + final demand)",
             )
 
         self.l0   = np.asarray(data["l0"],   dtype=np.float64)
@@ -863,27 +1137,19 @@ class InputOutputModel:
                 f"Data sector count mismatch: l0/cap0/tax0/imp0 must have length N ({self.N})"
             )
 
-        self.other0   = np.zeros(self.N)
-        profits0_data = np.asarray(data.get("profits0", np.zeros(self.N)), dtype=np.float64)
+        self.other0 = np.zeros(self.N)
+        value_added_from_identity = self.x0 - np.sum(self.Z0, axis=0) - self.imp0
 
-        intermediate_inputs_domestic = np.sum(self.Z0, axis=0)
-        intermediate_inputs_total    = intermediate_inputs_domestic + self.imp0
-        value_added_components = self.l0 + self.cap0 + self.tax0 + self.other0 + profits0_data
-        value_added_from_identity = self.x0 - intermediate_inputs_total
-
-        if not np.allclose(value_added_from_identity, value_added_components, atol=VA_IDENTITY_TOLERANCE):
-            max_diff = np.max(np.abs(value_added_from_identity - value_added_components))
-            raise ValueError(
-                f"Value added inconsistency: max difference = {max_diff}. "
-                f"VA from column identity: {value_added_from_identity[:5]}, "
-                f"VA from components: {value_added_components[:5]}"
-            )
-
-        column_identity_check = intermediate_inputs_total + value_added_components
-        max_col_diff = np.max(np.abs(self.x0 - column_identity_check))
-        if max_col_diff > VA_IDENTITY_TOLERANCE:
-            raise ValueError(
-                f"Column IO identity violation. Max diff: {max_col_diff:.10f}."
+        # Without profits0, profits are defined as the residual below and nothing is checked.
+        if "profits0" in data:
+            profits0_data = np.asarray(data["profits0"], dtype=np.float64)
+            if profits0_data.shape != (self.N,):
+                raise ValueError(f"profits0 has shape {profits0_data.shape}; expected ({self.N},)")
+            value_added_components = self.l0 + self.cap0 + self.tax0 + self.other0 + profits0_data
+            self._check_relative_identity(
+                value_added_from_identity - value_added_components, self.x0,
+                "Value added inconsistency",
+                "x0 - colsum(Z0) - imp0 - (l0 + cap0 + tax0 + profits0)",
             )
 
         # After the identity checks, so malformed data reports the identity.
@@ -906,7 +1172,7 @@ class InputOutputModel:
                     "Regenerate the pkl after adding l0_by_skill to prepare_exiobase.py."
                 )
             self.klems_masks: dict | None = classify_klems(
-                self.sector_labels, self.config.klems_m_scope)
+                self.sector_names, self.config.klems_m_scope)
             self._init_klems_weights()
         else:
             self.klems_masks = None
@@ -966,19 +1232,7 @@ class InputOutputModel:
         self._set_household_baseline(cons_agg)
         self._set_per_region_baselines(cons_vec)
 
-        # Government elasticity denominator: production-side income so gov_scale=1 at t=0.
-        self.base_gov_income_total = max(
-            float(np.sum(self.base_household_income_r)), 1e-9
-        )
-
-        # Keynesian investment denominator: same savings_s_regional formula keeps scale=1 at t=0.
-        self.base_savings_total = max(
-            float(np.sum(self.savings_s_regional(
-                self.base_household_income_r,
-                self.base_consumption_total_r,
-            ))),
-            1e-9,
-        )
+        self._set_closure_references()
 
         self.consumer_taxes_total = float(data["consumer_taxes_total"])
         self.fd_imports_totals    = dict(data["fd_imports_totals"])
@@ -1213,19 +1467,22 @@ class InputOutputModel:
         if hcm == "frozen":
             if les:
                 Gamma   = float(gamma.sum())
-                supernu = max(bct - Gamma, 1e-9)
+                supernu = max(bct - Gamma, self._money_floor)
                 cd      = gamma * (1 - eps) + beta * supernu * (1 - eps)
             else:
                 cd = theta * bct * (1 - eps)
             return bct, cd
 
         current_capacity  = self._household_consumption_capacity(
-            max(float(household_income_signal) * (1.0 - ty), 1e-9), savings_rate=sr, c_other_coef=coc
+            max(float(household_income_signal) * (1.0 - ty), self._money_floor), savings_rate=sr, c_other_coef=coc
         )
         expected_capacity = self._household_consumption_capacity(
-            max(bhi * xit * (1.0 - ty), 1e-9), savings_rate=sr, c_other_coef=coc
+            max(bhi * xit * (1.0 - ty), self._money_floor), savings_rate=sr, c_other_coef=coc
         )
-        baseline_ct = max(bct, 1.0)
+        if bct <= 0.0:
+            # A region without household consumption has none to adjust.
+            return 0.0, np.zeros_like(theta, dtype=np.float64)
+        baseline_ct = bct
         log_prev_ratio = (
             np.log(max(Cdt / baseline_ct, CONSUMPTION_FLOOR_RATIO))
             if hcm == "scarred"
@@ -1243,7 +1500,7 @@ class InputOutputModel:
 
         if les:
             Gamma   = float(gamma.sum())
-            supernu = max(Cdt_new - Gamma, 1e-9)
+            supernu = max(Cdt_new - Gamma, self._money_floor)
             cd      = gamma * (1 - eps) + beta * supernu * (1 - eps)
         else:
             cd = theta * Cdt_new * (1 - eps)
@@ -1574,7 +1831,8 @@ class InputOutputModel:
 
         # Zero supplement where it didn't raise output: only charge when binding.
         if has_supplement:
-            no_benefit = x <= x_ns + 1e-10
+            # Relative to sector size, so the test does not depend on the monetary unit.
+            no_benefit = x <= x_ns + MONEY_FLOOR_REL * self.x0
             import_supplement[:, no_benefit] = 0
             # Source revenue follows what actually flowed, prorated per row.
             final = import_supplement.sum(axis=1)
@@ -1779,6 +2037,65 @@ class InputOutputModel:
                 cd_r[supplier_idx] = min(cd_r[supplier_idx], capped)
         return cd_r
 
+    def _resolve_row_region(self, spec) -> int | None:
+        """Resolve config.row_region to a region index (None = no RoW), multi-region only."""
+        labels = [str(_l) for _l in self.region_labels]
+        _row_opts = {"import_flexibility": self.import_flexibility_vector,
+                     "row_supply_cap": self.row_supply_cap_vector,
+                     "export_pull": self.export_pull_vector}
+        if spec is None:
+            _need = [k for k in ("row_supply_cap", "export_pull") if np.any(_row_opts[k] > 0)]
+            if _need:
+                raise ValueError(
+                    f"{', '.join(_need)} > 0 needs a rest-of-world region but row_region=None; "
+                    f"set row_region to one of {labels} or disable {', '.join(_need)}."
+                )
+            return None
+        if isinstance(spec, str) and spec == "auto":
+            _hits = [_idx for _idx, _lbl in enumerate(labels) if _lbl.lower() == "row"]
+            if len(_hits) > 1:
+                raise ValueError(
+                    f"region labels {[labels[i] for i in _hits]} all read as 'RoW'; "
+                    "set row_region to the intended label or index."
+                )
+            if _hits:
+                return _hits[0]
+            idx = self.n_regions - 1
+            self._row_region_fallback_ = True
+            _on = [k for k, v in _row_opts.items() if np.any(v > 0)]
+            if _on:
+                logger.warning(
+                    "No region labelled 'RoW'; using the last region %r as rest-of-world for %s.",
+                    labels[idx], ", ".join(_on),
+                )
+            return idx
+        if isinstance(spec, str):
+            if spec in labels:
+                return labels.index(spec)
+            _hits = [_idx for _idx, _lbl in enumerate(labels) if _lbl.lower() == spec.lower()]
+            if len(_hits) == 1:
+                return _hits[0]
+            raise ValueError(
+                f"row_region {spec!r} {'is ambiguous' if _hits else 'not found'}; "
+                f"available region labels: {labels}"
+            )
+        idx = int(spec)
+        if not 0 <= idx < self.n_regions:
+            raise ValueError(
+                f"row_region index {idx} out of range [0, {self.n_regions - 1}]; "
+                f"available region labels: {labels}"
+            )
+        return idx
+
+    def _warn_row_fallback(self, caller: str) -> None:
+        """Warn once per model when caller relies on the auto last-region RoW fallback."""
+        if getattr(self, "_row_region_fallback_", False) and not getattr(self, "_row_fallback_warned_", False):
+            self._row_fallback_warned_ = True
+            logger.warning(
+                "%s uses rest-of-world region %r chosen by the last-region fallback.",
+                caller, self.region_labels[self.row_region_idx],
+            )
+
     def apply_import_supplement_cap(
         self,
         supplier_sector_label: str,
@@ -1794,6 +2111,7 @@ class InputOutputModel:
         row_idx = self.label_to_index[supplier_sector_label]
         if self.row_region_idx is None:
             raise ValueError("An import supplement cap requires a RoW region.")
+        self._warn_row_fallback("apply_import_supplement_cap")
 
         if time_period < 0 or time_period >= self.TT:
             raise ValueError(f"Time period {time_period} out of range [0, {self.TT-1}]")
@@ -1849,6 +2167,7 @@ class InputOutputModel:
         self.supplement_sources_[self.label_to_index[input_sector_label]] = tuple(
             self.label_to_index[lbl] for lbl in source_sector_labels
         )
+        self._warn_row_fallback("set_supplement_sources")
 
     def _row_sources(self, input_idx: int) -> tuple[int, ...]:
         if input_idx in self.supplement_sources_:
@@ -2038,36 +2357,42 @@ class InputOutputModel:
         savings_r = result["savings_regional"]
 
         # 1. Regional GDP additivity
+        tol = 1e-9 * max(float(np.max(np.abs(gdp))), self._money_floor)
         diff_gdp = np.abs(gdp_r.sum(axis=0) - gdp)
-        assert np.all(diff_gdp < 1e-6), (
+        assert np.all(diff_gdp < tol), (
             f"Regional GDP additivity violated: max |sum_r gdp_r - gdp| = {diff_gdp.max():.2e}"
         )
 
         # 2. Regional consumption additivity
         diff_cons = np.abs(c_r.sum(axis=0) - np.sum(c_, axis=0))
-        assert np.all(diff_cons < 1e-6), (
+        assert np.all(diff_cons < tol), (
             f"Regional consumption additivity violated: max = {diff_cons.max():.2e}"
         )
 
         # 3. Savings additivity
         diff_sav = np.abs(savings_r.sum(axis=0) - savings)
-        assert np.all(diff_sav < 1e-6), (
+        assert np.all(diff_sav < tol), (
             f"Savings additivity violated: max = {diff_sav.max():.2e}"
         )
 
-        # 4. Frozen-region consumption invariance
+        # 4. Frozen regions: demand stays on its base path and realised consumption below it.
+        cdt_r = result["consumption_demand_regional"]
         for r in range(self.n_regions):
             if self.household_closure_mode_r[r] == "frozen":
-                expected = self.base_consumption_total_r[r]
-                max_dev  = np.max(np.abs(c_r[r, :] - expected))
-                assert max_dev < expected * 0.01 + 1.0, (
-                    f"Frozen region {r} consumption drifted: max dev = {max_dev:.4f} "
-                    f"from base {expected:.4f}"
+                expected = self.base_consumption_total_r[r] * self.baseline_trend_r[r]
+                expected[0] = self.base_consumption_total_r[r]
+                max_dev  = np.max(np.abs(cdt_r[r, :] - expected))
+                assert max_dev < tol, (
+                    f"Frozen region {r} consumption demand drifted: max dev = {max_dev:.4g} "
+                    f"from its base path"
+                )
+                assert np.all(c_r[r, :] <= expected + tol), (
+                    f"Frozen region {r} realised consumption exceeds its base path"
                 )
 
         # 5. Trade balance symmetry
         tb_sum = np.abs(result["trade_balance"].sum(axis=0))
-        total_flow = np.abs(result["trade_balance"]).sum(axis=0) + 1e-9
+        total_flow = np.abs(result["trade_balance"]).sum(axis=0) + self._money_floor
         assert np.all(tb_sum / total_flow < 1e-6), (
             f"Trade balance not symmetric: max |sum_r TB_r| / total = {(tb_sum / total_flow).max():.2e}"
         )
@@ -2090,7 +2415,7 @@ class InputOutputModel:
                 + result["trade_balance"][:, t]
             )
             max_dev = float(np.abs(gdp_exp - gdp_r[:, t]).max())
-            if max_dev > max(np.abs(gdp_r[:, t]).max() * 1e-2, 1e3):
+            if max_dev > np.abs(gdp_r[:, t]).max() * 1e-2:
                 logger.debug(
                     "Expenditure-production GDP identity: max deviation %.2f at t=%d "
                     "(note: trade_balance covers intermediate trade only)", max_dev, t
@@ -2113,6 +2438,23 @@ class InputOutputModel:
                 not np.all(np.isfinite(_sched)) or np.any(np.asarray(_sched) <= 0)
             ):
                 raise ValueError(f"{_name} must be finite and positive throughout.")
+        if (
+            self.investment_closure != "fixed"
+            or self.gov_income_elasticity != 0.0
+            or self.gov_revenue_recycling != 0.0
+        ):
+            _gain = self.demand_feedback_gain()
+            _gov_gain = self.government_loop_gain()
+            if _gov_gain <= GOV_LOOP_OVERSHOOT_GAIN:
+                logger.warning(
+                    "Countercyclical government rule (loop gain %.3g) may overshoot.", _gov_gain
+                )
+            # The comparison allows for rounding in a table with no leakage (gain exactly one).
+            if _gain >= 1.0 - 1e-9:
+                logger.warning(
+                    "Demand feedback gain %.3g >= 1: the base year is not a stable rest point.",
+                    _gain,
+                )
         s    = np.zeros(self.TT)
         pi_  = np.zeros((self.N, self.TT)); pi_[:, 0] = self.profits0
         d_   = np.zeros((self.N, self.TT)); d_[:, 0]  = self.x0
@@ -2129,6 +2471,9 @@ class InputOutputModel:
         household_income_sig_r = np.zeros((R, self.TT))
         c_r                    = np.zeros((R, self.TT))
         savings_r              = np.zeros((R, self.TT))
+        income_tax_r           = np.zeros((R, self.TT))
+        hh_import_supplement_r = np.zeros((R, self.TT))  # direct imports replacing capped goods
+        disposable_income_r    = np.zeros((R, self.TT))
         gdp_r_series           = np.zeros((R, self.TT))
         c_prod_regional        = np.zeros((R, self.TT))
         trade_balance_r        = np.zeros((R, self.TT))
@@ -2148,12 +2493,25 @@ class InputOutputModel:
             household_income_sig_r[r, 0] = household_income_r[r, 0]
             c_r[r, 0]                   = self.base_consumption_total_r[r]
 
-        savings_r[:, 0] = self.savings_s_regional(household_income_r[:, 0], c_r[:, 0])
+        income_tax_r[:, 0], disposable_income_r[:, 0] = self._household_accounts_r(
+            household_income_r[:, 0], base_year=True
+        )
+        savings_r[:, 0] = self.savings_s_regional(disposable_income_r[:, 0], c_r[:, 0])
         s[0] = float(np.sum(savings_r[:, 0]))
 
-        # Keynesian: carry EMA and partial-adjustment state; both at base-year steady state at t=0.
+        _gov_base_total = float(np.sum(self.gov_agg_base))
+        _inv_base_total = float(np.sum(self.inv_agg_base))
+        if self.investment_closure == "accelerator":
+            _inv_signal_base = float(np.sum(gdp_r_series[:, 0]))
+        else:
+            _inv_signal_base = self.base_savings_total
+            if self.investment_savings_scope == "national":
+                _inv_signal_base = self._national_savings(
+                    float(np.sum(gdp_r_series[:, 0])), c_r[:, 0], _gov_base_total
+                )
+        # Smoothed signal and partial-adjustment state, both at the base year at t=0.
         _inv_scale_prev = 1.0
-        _savings_ema    = self.base_savings_total  # EMA of raw savings (level)
+        _inv_signal_ema = _inv_signal_base
 
         # Trade balance at t=0: reduceat Z0 into (R,R) flows; diagonal (intra) flows cancel.
         _Z0_perm = self.Z0[np.ix_(self._reg_perm, self._reg_perm)]
@@ -2290,6 +2648,7 @@ class InputOutputModel:
 
             # Consumption demand (per-region loop)
             cd_[:, t] = 0.0
+            _cd_region: list = [None] * R
             for r in range(R):
                 _xit = float(self.xi_r[r, t]) if self.xi_r is not None else self.xi_[t]
                 household_income_sig_r[r, t] = self._household_income_signal_for_period_r(
@@ -2304,15 +2663,25 @@ class InputOutputModel:
                     r, t, Cdt_r[r, t - 1], household_income_sig_r[r, t]
                 )
                 Cdt_r[r, t]  = Cdt_new
+                _cd_region[r] = cd_new.copy()
                 cd_[:, t]   += self._cap_bilateral_consumption(cd_new, r, t)
 
-            # Government spending (endogenous when gov_income_elasticity != 0)
+            # Government spending: income elasticity and recycled income-tax revenue.
+            _tax_prev = float(np.sum(income_tax_r[:, t - 1]))
+            gov_scale = 1.0
             if self.gov_income_elasticity != 0.0:
+                # Production-side income on both sides, so the configured elasticity is realised.
                 hh_income_agg = float(np.sum(household_income_r[:, t - 1]))
-                gov_scale = 1.0 + self.gov_income_elasticity * (
+                gov_scale += self.gov_income_elasticity * (
                     hh_income_agg / self.base_gov_income_total - 1.0
                 )
-                # Additive: elasticity component + exogenous fd_government_ deviation.
+            if self.gov_revenue_recycling != 0.0 and _gov_base_total > 0:
+                gov_scale += (
+                    self.gov_revenue_recycling
+                    * (_tax_prev - self.base_tax_revenue_total) / _gov_base_total
+                )
+            if gov_scale != 1.0:
+                # Additive: endogenous component + exogenous fd_government_ deviation.
                 gov_fd_t = (
                     self.gov_agg_base * gov_scale
                     + (self.fd_government_[:, t] - self.gov_agg_base)
@@ -2320,19 +2689,36 @@ class InputOutputModel:
             else:
                 gov_fd_t = self.fd_government_[:, t]
 
-            # Investment demand (Keynesian savings-to-investment closure)
-            if self.investment_closure == "keynesian":
-                # EMA-smooth savings (w=1 = no smoothing), partial-adjust toward target.
+            # Investment demand (endogenous closures)
+            if self.investment_closure != "fixed" and _inv_base_total > 0:
+                # EMA-smooth the signal (w=1 = no smoothing), partial-adjust toward target.
                 w = self.investment_savings_ema
-                raw_savings = float(np.sum(savings_r[:, t - 1]))
-                _savings_ema = w * raw_savings + (1.0 - w) * _savings_ema
-                target_scale = max(_savings_ema / self.base_savings_total, 0.0)
+                if self.investment_closure == "accelerator":
+                    # Investment keeps pace with lagged GDP, elasticity investment_accelerator.
+                    _signal = float(gdp_series[t - 1])
+                    _inv_signal_ema = w * _signal + (1.0 - w) * _inv_signal_ema
+                    target_scale = 1.0 + self.investment_accelerator * (
+                        _inv_signal_ema / _inv_signal_base - 1.0
+                    )
+                else:
+                    # Savings-investment identity: a change in savings is a change in investment.
+                    if self.investment_savings_scope == "national":
+                        _signal = self._national_savings(
+                            float(gdp_series[t - 1]), c_r[:, t - 1],
+                            float(np.sum(realised_government_[:, t - 1])),
+                        ) - float(np.sum(hh_import_supplement_r[:, t - 1]))
+                    else:
+                        _signal = float(np.sum(savings_r[:, t - 1]))
+                    _inv_signal_ema = w * _signal + (1.0 - w) * _inv_signal_ema
+                    target_scale = 1.0 + (_inv_signal_ema - _inv_signal_base) / _inv_base_total
+                target_scale = max(target_scale, 0.0)
                 alpha = self.investment_adj_speed
                 inv_scale = _inv_scale_prev + alpha * (target_scale - _inv_scale_prev)
                 inv_scale = max(inv_scale, 0.0)
                 _cap = self.investment_scale_growth_cap
-                if _cap is not None and _inv_scale_prev > 0:
-                    inv_scale = min(inv_scale, _inv_scale_prev * (1.0 + _cap))
+                if _cap is not None:
+                    # Rise per period limited to a share of base-year investment.
+                    inv_scale = min(inv_scale, _inv_scale_prev + _cap)
                 _inv_scale_prev = inv_scale
                 # Additive: scale component + exogenous fd_investment_ deviation.
                 inv_fd_t = (
@@ -2430,9 +2816,8 @@ class InputOutputModel:
             ration = np.where(mask, np.divide(c_[:, t], cd_[:, t], where=mask, out=np.ones_like(c_[:, t])), 1.0)
             self._hh_shortfall_ = {}
             for r in range(R):
-                cd_r_j    = self._cap_bilateral_consumption(
-                    self.theta_r[r][:, t] * Cdt_r[r, t] * (1.0 - self.epsilon_r[r, t]), r, t
-                )
+                # The region's own demand vector, so the booking also holds under LES.
+                cd_r_j    = self._cap_bilateral_consumption(_cd_region[r], r, t)
                 c_r[r, t] = float(np.dot(cd_r_j, ration))
 
             # Capped household demand re-sourced from the substitute row within the shared budget.
@@ -2445,7 +2830,12 @@ class InputOutputModel:
                         _rf *= float(self.hh_supplement_cover[_i])
                     _supp = min(_rf, 1.0) * _short \
                         * float(ration[_i] if np.isfinite(ration[_i]) else 1.0)
-                    for _src in self._row_sources(int(_i)):
+                    _sources = self._row_sources(int(_i))
+                    if not _sources:
+                        # No source sector in the table: households import the good directly.
+                        hh_import_supplement_r[_r, t] += _supp
+                        continue
+                    for _src in _sources:
                         if _supp <= 0.0:
                             break
                         _take = _supp
@@ -2491,7 +2881,13 @@ class InputOutputModel:
                     r, float(_l_r_t[r]), float(_pi_r_t[r])
                 ) + float(self.income_spillover_r[r, t])
 
-            savings_r[:, t] = self.savings_s_regional(household_income_r[:, t], c_r[:, t])
+            income_tax_r[:, t], disposable_income_r[:, t] = self._household_accounts_r(
+                household_income_r[:, t]
+            )
+            savings_r[:, t] = (
+                self.savings_s_regional(disposable_income_r[:, t], c_r[:, t])
+                - hh_import_supplement_r[:, t]
+            )
             s[t] = float(np.sum(savings_r[:, t]))
 
             # Value added nets realised use, so stock build is not booked as loss.
@@ -2539,8 +2935,12 @@ class InputOutputModel:
             "gdp_regional":              gdp_r_series,           # (R, TT)
             "consumption_by_hh_region":  c_r,                    # (R, TT)
             "consumption_by_prod_region": c_prod_regional,        # (R, TT)
+            "consumption_demand_regional": Cdt_r,                 # (R, TT) before rationing
             "household_income_regional": household_income_r,      # (R, TT)
             "savings_regional":          savings_r,               # (R, TT)
+            "income_tax_regional":       income_tax_r,            # (R, TT)
+            "household_import_supplement": hh_import_supplement_r,  # (R, TT) unsourced, direct
+            "disposable_income_regional": disposable_income_r,    # (R, TT)
             "trade_balance":             trade_balance_r,         # (R, TT)
             "import_supplement":          import_supplement_,           # (N, TT) by using sector
             "import_supplement_by_input": import_supplement_by_input_,  # (N, TT) by input good

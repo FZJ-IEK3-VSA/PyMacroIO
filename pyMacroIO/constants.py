@@ -133,17 +133,26 @@ CONSUMPTION_FLOOR_LABOUR_RATIO = 0.2
 HOUSEHOLD_CLOSURE_MODES = ("return_to_base", "scarred", "frozen")
 PRODUCTION_FUNCTIONS = ("leontief", "leontief.adapted", "linear", "ces", "klems")
 FIRM_PRIORITY_MODES = ("no", "yes")
-INVESTMENT_CLOSURE_MODES = ("fixed", "keynesian")
+INVESTMENT_CLOSURE_MODES = ("fixed", "savings_driven", "accelerator")
+INVESTMENT_CLOSURE_ALIASES = {"keynesian": "savings_driven"}
+INVESTMENT_SAVINGS_SCOPES = ("household", "national")
+HOUSEHOLD_RATE_MODES = ("benchmark", "shift")
 
 # Threshold in producing_x above which A_essential marks an input essential in adapted Leontief.
 ESSENTIAL_INPUT_THRESHOLD = 0.5
 
+ESSENTIAL_FORWARD_LINKAGES = ("ghosh", "leontief")
+
 # Default CES substitution elasticity,
 CES_ELASTICITY_DEFAULT = 0.1
 
-# IO identity tolerances
-ROW_IDENTITY_ATOL = 1e-10
-VA_IDENTITY_TOLERANCE = 1.0
+# IO identity tolerance, relative to mean gross output
+VA_IDENTITY_RTOL = 1e-4
+
+# Money floor as a fraction of mean gross output
+MONEY_FLOOR_REL = 1e-12
+# Government loop gain below which a countercyclical rule may overshoot
+GOV_LOOP_OVERSHOOT_GAIN = -0.5
 
 # Default sector-level parameters (used when config arrays are not provided)
 DEFAULT_TAU = 2.9

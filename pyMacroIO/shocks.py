@@ -101,6 +101,15 @@ def _resolve_input_availability_shock_spec(
     )
 
 
+def _check_shock_window(start: int, duration: int, n_periods: int) -> None:
+    """Raise if the shock window never falls inside n_periods; a later end is cut."""
+    if start < 0 or duration < 0 or start >= n_periods:
+        raise ValueError(
+            f"shock window start={start}, duration={duration} must satisfy "
+            f"0 <= start < n_periods ({n_periods}) and duration >= 0"
+        )
+
+
 def _resolve_household_closure_modes(closure_modes: list[str] | None) -> list[str]:
     modes = list(HOUSEHOLD_CLOSURE_MODES) if closure_modes is None else list(closure_modes)
     invalid = [m for m in modes if m not in HOUSEHOLD_CLOSURE_MODES]
@@ -121,12 +130,15 @@ def run_consumption_shock_scenario(
     household_closure_mode: str = "return_to_base",
     *,
     data: Any = None,
+    n_periods: int = SIMULATION_PERIODS,
+    time_frequency: str = "daily",
 ):
     """Run a consumption-shock scenario and return (scenario_run, baseline_run)."""
     spec = _resolve_consumption_shock_spec(intensity, duration, start, shock_spec)
+    _check_shock_window(spec.start, spec.duration, n_periods)
     manager = _manager_for(ModelConfig(
-        n_periods=SIMULATION_PERIODS,
-        time_frequency="daily",
+        n_periods=n_periods,
+        time_frequency=time_frequency,
         prod_function=prod_function,
         household_closure_mode=household_closure_mode,
     ), data)
@@ -159,14 +171,17 @@ def run_input_availability_shock_scenario(
     household_closure_mode: str = "return_to_base",
     *,
     data: Any = None,
+    n_periods: int = SIMULATION_PERIODS,
+    time_frequency: str = "daily",
 ):
     """Run an input-availability shock scenario and return (scenario_run, baseline_run)."""
     spec = _resolve_input_availability_shock_spec(
         reduction_pct, duration, start, inventory_days, input_sector_label, shock_spec
     )
+    _check_shock_window(spec.start, spec.duration, n_periods)
     manager = _manager_for(ModelConfig(
-        n_periods=SIMULATION_PERIODS,
-        time_frequency="daily",
+        n_periods=n_periods,
+        time_frequency=time_frequency,
         prod_function=prod_function,
         inventory_days=spec.inventory_days,
         household_closure_mode=household_closure_mode,
@@ -206,8 +221,11 @@ def run_consumption_shock_household_closure_sensitivity(
     n_simulations: int = MC_PLOT_SIMULATIONS,
     *,
     data: Any = None,
+    n_periods: int = SIMULATION_PERIODS,
+    time_frequency: str = "daily",
 ) -> dict[str, dict[str, Any]]:
     """Run the consumption shock for each household closure mode with MC bands."""
+    _check_shock_window(start, duration, n_periods)
     modes = _resolve_household_closure_modes(closure_modes)
     results_data: dict[str, dict[str, Any]] = {}
 
@@ -221,6 +239,8 @@ def run_consumption_shock_household_closure_sensitivity(
             prod_function=prod_function,
             household_closure_mode=closure_mode,
             data=data,
+            n_periods=n_periods,
+            time_frequency=time_frequency,
         )
         mc = MonteCarloUncertaintyAnalysis(baseline_run.model, n_simulations=n_simulations)
         mc.run_uncertainty_analysis(
@@ -254,11 +274,14 @@ def run_input_availability_shock_household_closure_sensitivity(
     n_simulations: int = MC_PLOT_SIMULATIONS,
     *,
     data: Any = None,
+    n_periods: int = SIMULATION_PERIODS,
+    time_frequency: str = "daily",
 ) -> dict[str, dict[str, Any]]:
     """Run the input-availability shock for each household closure mode with MC bands."""
     spec = _resolve_input_availability_shock_spec(
         reduction_pct, duration, start, inventory_days, input_sector_label, shock_spec
     )
+    _check_shock_window(spec.start, spec.duration, n_periods)
     modes = _resolve_household_closure_modes(closure_modes)
     results_data: dict[str, dict[str, Any]] = {}
     sector_label = spec.input_sector_label
@@ -278,6 +301,8 @@ def run_input_availability_shock_household_closure_sensitivity(
             ),
             household_closure_mode=closure_mode,
             data=data,
+            n_periods=n_periods,
+            time_frequency=time_frequency,
         )
         if sector_label is None:
             sector_label = key_supplier_sector_label(baseline_run.model)
@@ -316,11 +341,14 @@ def run_consumption_shock_all_prod_functions(
     household_closure_mode: str = "return_to_base",
     *,
     data: Any = None,
-) -> None:
-    """Run the consumption shock for all production functions and plot together."""
+    n_periods: int = SIMULATION_PERIODS,
+    time_frequency: str = "daily",
+) -> dict[str, dict[str, Any]]:
+    """Run the consumption shock for all production functions, plot, and return the results."""
+    _check_shock_window(start, duration, n_periods)
     production_functions = ["leontief", "leontief.adapted", "linear", "ces", "klems"]
     results_data: dict[str, dict[str, Any]] = {}
-    time_frequency = None
+    result_frequency = None
 
     n_funcs = len(production_functions)
     for idx, prod_func in enumerate(production_functions, 1):
@@ -333,9 +361,11 @@ def run_consumption_shock_all_prod_functions(
                 prod_function=prod_func,
                 household_closure_mode=household_closure_mode,
                 data=data,
+                n_periods=n_periods,
+                time_frequency=time_frequency,
             )
-            if time_frequency is None:
-                time_frequency = scenario_run.model.time_frequency
+            if result_frequency is None:
+                result_frequency = scenario_run.model.time_frequency
 
             mc = MonteCarloUncertaintyAnalysis(baseline_run.model, n_simulations=n_simulations)
             mc.run_uncertainty_analysis(
@@ -356,7 +386,8 @@ def run_consumption_shock_all_prod_functions(
                   flush=True)
             logger.warning("Failed for production function %s: %s", prod_func, e)
 
-    plot_prod_functions_comparison(results_data, time_frequency or "daily", save_path=save_path)
+    plot_prod_functions_comparison(results_data, result_frequency or "daily", save_path=save_path)
+    return results_data
 
 
 def run_input_availability_shock_all_prod_functions(
@@ -371,8 +402,10 @@ def run_input_availability_shock_all_prod_functions(
     household_closure_mode: str = "return_to_base",
     *,
     data: Any = None,
-) -> None:
-    """Run the input-availability shock for all production functions and plot together."""
+    n_periods: int = SIMULATION_PERIODS,
+    time_frequency: str = "daily",
+) -> dict[str, dict[str, Any]]:
+    """Run the input-availability shock for all production functions, plot, return results."""
     spec = _resolve_input_availability_shock_spec(
         reduction_pct,
         duration,
@@ -381,9 +414,10 @@ def run_input_availability_shock_all_prod_functions(
         input_sector_label,
         shock_spec if shock_spec is not None else INPUT_AVAILABILITY_STRESS_SHOCK_SPEC,
     )
+    _check_shock_window(spec.start, spec.duration, n_periods)
     production_functions = ["leontief", "leontief.adapted", "linear", "ces", "klems"]
     results_data: dict[str, dict[str, Any]] = {}
-    time_frequency = None
+    result_frequency = None
     sector_label   = spec.input_sector_label
 
     n_funcs = len(production_functions)
@@ -402,11 +436,13 @@ def run_input_availability_shock_all_prod_functions(
                 ),
                 household_closure_mode=household_closure_mode,
                 data=data,
+                n_periods=n_periods,
+                time_frequency=time_frequency,
             )
             if sector_label is None:
                 sector_label = key_supplier_sector_label(baseline_run.model)
-            if time_frequency is None:
-                time_frequency = scenario_run.model.time_frequency
+            if result_frequency is None:
+                result_frequency = scenario_run.model.time_frequency
 
             mc = MonteCarloUncertaintyAnalysis(baseline_run.model, n_simulations=n_simulations)
             mc.run_uncertainty_analysis(
@@ -432,7 +468,8 @@ def run_input_availability_shock_all_prod_functions(
                   flush=True)
             logger.warning("Failed for production function %s: %s", prod_func, e)
 
-    plot_prod_functions_comparison(results_data, time_frequency or "daily", save_path=save_path)
+    plot_prod_functions_comparison(results_data, result_frequency or "daily", save_path=save_path)
+    return results_data
 
 
 # Sensitivity panel
@@ -442,8 +479,11 @@ def run_input_availability_sensitivity_panel(
     save_path: str | None = None,
     *,
     data: Any = None,
-) -> None:
+    n_periods: int = SIMULATION_PERIODS,
+    time_frequency: str = "daily",
+) -> dict[str, Any]:
     """Run a sensitivity panel, moderate vs. stress shock crossed with low vs. high inventory."""
+    _check_shock_window(INPUT_SHOCK_DEFAULT_START, INPUT_SHOCK_DEFAULT_DURATION, n_periods)
     case_specs = [
         {
             "label":          "Stress Test (50%, 1 Day)",
@@ -473,7 +513,7 @@ def run_input_availability_sensitivity_panel(
 
     cases_data   = []
     time         = None
-    time_frequency = None
+    result_frequency = None
 
     for spec in case_specs:
         scenario_run, baseline_run = run_input_availability_shock_scenario(
@@ -484,10 +524,12 @@ def run_input_availability_sensitivity_panel(
             prod_function=prod_function,
             inventory_days=spec["inventory_days"],
             data=data,
+            n_periods=n_periods,
+            time_frequency=time_frequency,
         )
         if time is None:
             time           = np.arange(scenario_run.model.TT)
-            time_frequency = scenario_run.model.time_frequency
+            result_frequency = scenario_run.model.time_frequency
         current_output  = np.sum(scenario_run.results["gross_output"], axis=0)
         baseline_output = np.sum(baseline_run.results["gross_output"], axis=0)
         output_change   = ((current_output / baseline_output) - 1) * 100
@@ -504,6 +546,7 @@ def run_input_availability_sensitivity_panel(
         plot_sensitivity_panel(
             cases_data,
             time,
-            time_frequency or "daily",
+            result_frequency or "daily",
             save_path=save_path,
         )
+    return {"time": time, "time_frequency": result_frequency, "cases": cases_data}
